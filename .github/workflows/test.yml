@@ -1,3 +1,4 @@
+# Forks (repository owner other than leeguooooo) always run on GitHub-hosted runners: the build Mac is not theirs.
 name: test
 on:
   push:
@@ -10,28 +11,28 @@ on:
 jobs:
   test:
     # Self-hosted `build` Mac unless USE_HOSTED_RUNNERS == 'true'; fork PRs never run there.
-    if: vars.USE_HOSTED_RUNNERS == 'true' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: (vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo') || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       matrix:
         # Hosted: ubuntu-latest + macos-latest x 3.9/3.13. ubuntu-latest is Ubuntu 26.04, where
         # setup-python has no 3.9 build; README states Python 3.9+, so the floor is tested on 24.04.
         # Self-hosted: the build Mac with 3.9 and 3.13.
-        include: ${{ fromJSON(vars.USE_HOSTED_RUNNERS == 'true' && '[{"os":"ubuntu-latest","python":"3.13"},{"os":"macos-latest","python":"3.9"},{"os":"macos-latest","python":"3.13"},{"os":"ubuntu-24.04","python":"3.9"}]' || '[{"os":"build","python":"3.9"},{"os":"build","python":"3.13"}]') }}
+        include: ${{ fromJSON((vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo') && '[{"os":"ubuntu-latest","python":"3.13"},{"os":"macos-latest","python":"3.9"},{"os":"macos-latest","python":"3.13"},{"os":"ubuntu-24.04","python":"3.9"}]' || '[{"os":"build","python":"3.9"},{"os":"build","python":"3.13"}]') }}
     runs-on: ${{ matrix.os == 'build' && fromJSON('["self-hosted","build"]') || matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        if: vars.USE_HOSTED_RUNNERS == 'true'
+        if: (vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo')
         with:
           python-version: ${{ matrix.python }}
       # actions/setup-python cannot install into /Library/Frameworks on the self-hosted Mac: use a uv venv.
       - uses: astral-sh/setup-uv@v6
-        if: vars.USE_HOSTED_RUNNERS != 'true'
+        if: (vars.USE_HOSTED_RUNNERS != 'true' && github.repository_owner == 'leeguooooo')
         with:
           enable-cache: false
       - name: Python venv (self-hosted)
-        if: vars.USE_HOSTED_RUNNERS != 'true'
+        if: (vars.USE_HOSTED_RUNNERS != 'true' && github.repository_owner == 'leeguooooo')
         env:
           PY: ${{ matrix.python }}
         run: |
@@ -42,7 +43,7 @@ jobs:
       - run: sh -n install.sh && sh -n scripts/release.sh && sh -n template/.githooks/pre-commit
   windows-state:
     # Windows only exists on GitHub-hosted runners.
-    if: vars.USE_HOSTED_RUNNERS == 'true'
+    if: (vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo')
     runs-on: windows-latest
     env:
       PYTHONUTF8: "1"
@@ -60,7 +61,7 @@ jobs:
       - run: python -m unittest discover -s tests -p test_hook_robustness.py -v
 
   security:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.USE_HOSTED_RUNNERS == 'true'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && (vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo')
     uses: ./.github/workflows/plugin-security.yml
 
   prepare-release:
@@ -69,9 +70,9 @@ jobs:
     if: >-
       !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       needs.test.result == 'success' &&
-      (needs.windows-state.result == 'success' || (vars.USE_HOSTED_RUNNERS != 'true' && needs.windows-state.result == 'skipped')) &&
-      (needs.security.result == 'success' || (vars.USE_HOSTED_RUNNERS != 'true' && needs.security.result == 'skipped'))
-    runs-on: ${{ vars.USE_HOSTED_RUNNERS == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","build"]') }}
+      (needs.windows-state.result == 'success' || ((vars.USE_HOSTED_RUNNERS != 'true' && github.repository_owner == 'leeguooooo') && needs.windows-state.result == 'skipped')) &&
+      (needs.security.result == 'success' || ((vars.USE_HOSTED_RUNNERS != 'true' && github.repository_owner == 'leeguooooo') && needs.security.result == 'skipped'))
+    runs-on: ${{ (vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo') && 'ubuntu-latest' || fromJSON('["self-hosted","build"]') }}
     permissions:
       contents: write
     concurrency:
@@ -113,7 +114,7 @@ jobs:
   publish:
     needs: prepare-release
     if: needs.prepare-release.outputs.tag != ''
-    runs-on: ${{ vars.USE_HOSTED_RUNNERS == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","build"]') }}
+    runs-on: ${{ (vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo') && 'ubuntu-latest' || fromJSON('["self-hosted","build"]') }}
     permissions:
       contents: write
     env:

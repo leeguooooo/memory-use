@@ -1,3 +1,4 @@
+# Forks (repository owner other than leeguooooo) always run on GitHub-hosted runners: the build Mac is not theirs.
 name: Plugin Security Scan
 on:
   push:
@@ -12,7 +13,7 @@ permissions:
 # Mac, so the scan only runs on GitHub-hosted runners (USE_HOSTED_RUNNERS == 'true').
 jobs:
   scan:
-    if: vars.USE_HOSTED_RUNNERS == 'true'
+    if: (vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
