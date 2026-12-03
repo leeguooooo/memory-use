@@ -6,8 +6,13 @@ on:
   workflow_call:
 permissions:
   contents: read
+# Runners: the self-hosted `build` Mac by default; set the repository variable USE_HOSTED_RUNNERS=true
+# to go back to GitHub-hosted runners.
+# The scanner action installs Python with actions/setup-python, which cannot run on the self-hosted
+# Mac, so the scan only runs on GitHub-hosted runners (USE_HOSTED_RUNNERS == 'true').
 jobs:
   scan:
+    if: vars.USE_HOSTED_RUNNERS == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

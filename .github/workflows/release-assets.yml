@@ -9,9 +9,11 @@ on:
         type: string
 permissions:
   contents: write
+# Runners: the self-hosted `build` Mac by default; set the repository variable USE_HOSTED_RUNNERS=true
+# to go back to GitHub-hosted runners.
 jobs:
   archive:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.USE_HOSTED_RUNNERS == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","build"]') }}
     env:
       TAG: ${{ inputs.tag || github.event.release.tag_name }}
       GH_REPO: ${{ github.repository }}
@@ -34,6 +36,6 @@ jobs:
           mkdir -p dist
           git archive --format=tar.gz --prefix="memory-use-${TAG#v}/" --output="dist/memory-use-$TAG.tar.gz" HEAD
           cd dist
-          sha256sum "memory-use-$TAG.tar.gz" > "memory-use-$TAG.tar.gz.sha256"
+          if command -v sha256sum >/dev/null; then sha256sum "memory-use-$TAG.tar.gz"; else shasum -a 256 "memory-use-$TAG.tar.gz"; fi > "memory-use-$TAG.tar.gz.sha256"
       - name: Attach archive and checksum to this release
         run: gh release upload "$TAG" "dist/memory-use-$TAG.tar.gz" "dist/memory-use-$TAG.tar.gz.sha256" --clobber
