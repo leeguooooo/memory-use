@@ -41,3 +41,9 @@ memory-use save vpn/servers.md -m "vpn: update exit node"
 See the [user guide](docs/guide.md) for commands and configuration, and [how memory works](docs/memory-lifecycle.md) for the feedback loop, implementation evidence and import gaps.
 
 [MIT](LICENSE)
+
+### Hosts without hooks
+
+Use `memory-use init --repo owner/notes --create --yes` for noninteractive setup with an authenticated GitHub CLI. Run `memory-use recall "topic" --json` for a local lookup. `memory-use note --title "Topic" --body "Approved fact"` creates one Markdown file in inbox/ and commits just that note. Use it only for facts the user wants saved. Configured autosync can push it later. `memory-use sync` uses the existing repository checks and may commit settled edits.
+
+For MCP, configure a stdio server with command `memory-use` and argument `mcp`. The read-only tools are `memory_recall(query)` and `memory_read(path)`. The write tools are `memory_note(title, body)` and `memory_sync()`. Enable the server only for hosts you trust with your private notes. No hook registration is required.

@@ -113,7 +113,8 @@ jobs:
   # so the assets workflow is called directly.
   publish:
     needs: prepare-release
-    if: needs.prepare-release.outputs.tag != ''
+    if: >-
+      !cancelled() && needs.prepare-release.result == 'success' && needs.prepare-release.outputs.tag != ''
     runs-on: ${{ (vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo') && 'ubuntu-latest' || fromJSON('["self-hosted","build"]') }}
     permissions:
       contents: write
@@ -126,7 +127,8 @@ jobs:
 
   release:
     needs: [prepare-release, publish]
-    if: needs.prepare-release.outputs.tag != ''
+    if: >-
+      !cancelled() && needs.publish.result == 'success' && needs.prepare-release.outputs.tag != ''
     permissions:
       contents: write
     uses: ./.github/workflows/release-assets.yml

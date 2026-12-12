@@ -3057,6 +3057,76 @@ def cmd_log(a) -> int:
     return 0
 
 
+def recall_notes(query: str) -> dict:
+    if not query.strip() or len(query) > 1024:
+        raise ValueError("provide a short, non-empty query")
+    root = need_repo().resolve()
+    # render_brief reads section summaries and the glossary as well as search hits.
+    for directory, dirs, files in os.walk(root, followlinks=False):
+        dirs[:] = [name for name in dirs if name not in SKIP_DIRS]
+        if any((Path(directory) / name).is_symlink() for name in dirs + files if name != ".git"):
+            raise ValueError("recall requires a notes tree without symbolic links")
+    text = render_brief(root, query.split())
+    return {"found": text is not None, "text": text or ""}
+
+
+def read_note(path: str) -> str:
+    root = need_repo().resolve()
+    relative = Path(path)
+    if (relative.is_absolute() or relative.suffix != ".md" or
+            any(part.startswith(".") or part in SKIP_DIRS for part in relative.parts)):
+        raise ValueError("expected a relative Markdown note path")
+    target = root / relative
+    if target.resolve() != target or not target.is_file() or target.stat().st_size > 256 * 1024:
+        raise ValueError("note unavailable or too large")
+    return target.read_text(encoding="utf-8")
+
+
+def note_local(title: str, body: str) -> dict:
+    import contextlib
+    import io
+    if not title.strip() or len(title) > 160 or len(title.splitlines()) != 1:
+        raise ValueError("expected a single-line title")
+    if not body.strip() or len(body) > 64000:
+        raise ValueError("expected a non-empty body of at most 64000 characters")
+    d = need_repo().resolve()
+    text = f"# {title.strip()}\n\n> 更新：{dt.date.today().isoformat()}\n\n{body.strip()}\n"
+    if "memory-use: allow" in text or scan_text(text, load_known_secrets(), load_known_hashes()):
+        raise ValueError("possible secret in note")
+    with repository_operation_lock(d):
+        if repository_operation_in_progress(d):
+            raise ValueError("repository operation in progress")
+        inbox = d / "inbox"
+        if inbox.is_symlink():
+            raise ValueError("unsafe inbox")
+        inbox.mkdir(mode=0o700, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=inbox,
+                                         prefix="note-", suffix=".md", delete=False) as f:
+            f.write(text)
+        relative = Path(f.name).relative_to(d).as_posix()
+        args = argparse.Namespace(paths=[relative], message="notes: add inbox entry", trailer=None, no_push=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            if _save_locked(args, d):
+                raise ValueError(f"note retained at {relative}, local commit failed")
+    return {"path": relative, "committed": True}
+
+
+def cmd_recall(a) -> int:
+    result = recall_notes(a.query)
+    print(json.dumps(result, ensure_ascii=False) if a.json else result["text"])
+    return 0
+
+
+def cmd_note(a) -> int:
+    print(json.dumps(note_local(a.title, a.body)))
+    return 0
+
+
+def cmd_mcp(_a) -> int:
+    from memory_stdio import serve
+    return serve(sys.modules[__name__])
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="memory_use.py", description=__doc__.splitlines()[0])
     p.add_argument("--version", action="version", version=f"memory-use {VERSION}")
@@ -3066,7 +3136,13 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--dir", help="where to keep the checkout (default ~/github.com/<name>)")
     s.add_argument("--create", action="store_true", help="create a new private repo from the starter template if it does not exist")
     s.add_argument("--no-autosync", action="store_true"); s.add_argument("--every", type=int, default=15, help="autosync interval, minutes")
+    s.add_argument("--yes", action="store_true", help="noninteractive setup with explicit --repo and --create")
     s.set_defaults(fn=cmd_init)
+    s = sub.add_parser("recall", help="find matching notes")
+    s.add_argument("query"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_recall)
+    s = sub.add_parser("note", help="commit one new inbox note locally")
+    s.add_argument("--title", required=True); s.add_argument("--body", required=True); s.set_defaults(fn=cmd_note)
+    sub.add_parser("mcp", help="serve explicit note tools on stdio").set_defaults(fn=cmd_mcp)
     sub.add_parser("path", help="print the repo path").set_defaults(fn=cmd_path)
     sub.add_parser("clone", help="clone the configured repo if missing").set_defaults(fn=cmd_clone)
     sub.add_parser("doctor", help="check config, repo, sync state, hook, skill install, autosync").set_defaults(fn=cmd_doctor)
@@ -3130,9 +3206,18 @@ def main(argv: list[str] | None = None) -> int:
         i = argv.index("--")
         argv, cmd = argv[:i], argv[i + 1:]
     a = p.parse_args(argv)
-    if a.cmd not in ("upgrade", "autosync", "hook"):
+    if a.cmd == "init" and a.yes:
+        if not a.repo:
+            p.error("init --yes requires --repo")
+        os.environ.update(GIT_TERMINAL_PROMPT="0", GH_PROMPT_DISABLED="1")
+    if a.cmd not in ("upgrade", "autosync", "hook", "mcp", "recall", "note"):
         update_notice()
     a.cmd = cmd
+    if a.fn in (cmd_note, cmd_recall):
+        try:
+            return a.fn(a)
+        except (OSError, ValueError) as exc:
+            sys.exit(str(exc))
     return a.fn(a)
 
 

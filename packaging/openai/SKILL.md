@@ -5,6 +5,8 @@ description: Read and maintain the user's portable long-term memory — a privat
 
 # memory-use
 
+Without hooks, use `memory_recall` for relevant context before work. Use `memory_note` for new durable facts only when the user asks to save them. Run `memory-use mcp` for the four stdio tools. `memory_read` accepts relative Markdown paths. `memory_sync` runs normal repository synchronization. Notes are committed locally and configured autosync may push them.
+
 An agent's own memory stays inside one product on one machine. A private git repo of Markdown notes is memory the user owns, can read, and can take anywhere. This skill reads it before work and writes durable facts back after work.
 
 Requirements: `git` and Python 3.9+ on the computer doing the work, plus access to the user's notes repo (for a private GitHub repo, `gh auth login` or a git credential the user set up). Nothing is sent anywhere except the user's own git remote.

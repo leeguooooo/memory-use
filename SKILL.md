@@ -5,6 +5,8 @@ description: Read and maintain the user's portable long-term memory — a privat
 
 # memory-use
 
+Without hooks, use `memory_recall` for relevant context before work. Use `memory_note` for new durable facts only when the user asks to save them. Run `memory-use mcp` for the four stdio tools. `memory_read` accepts relative Markdown paths. `memory_sync` runs normal repository synchronization. Notes are committed locally and configured autosync may push them.
+
 AI sessions lose context, and an agent's local memory (`~/.claude/projects/*/memory`) stays on one machine. A private git repo of Markdown notes is the portable, cross-session memory. This skill reads it before work, writes durable facts back after work, keeps it synced in the background, and brings it to a new computer with one line.
 
 Helper (stdlib Python 3.9+, run from anywhere; also on PATH as `memory-use` after `install.sh`):
