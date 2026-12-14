@@ -15,7 +15,7 @@ mkdir -p "$STAGE/.codex-plugin" "$STAGE/assets" "$STAGE/skills/memory-use/script
 cp "$HERE/.codex-plugin/plugin.json" "$STAGE/.codex-plugin/"
 cp "$HERE/assets/logo.png" "$STAGE/assets/"
 cp "$HERE/SKILL.md" "$STAGE/skills/memory-use/SKILL.md"
-cp "$ROOT/scripts/memory_use.py" "$ROOT/scripts/memory_stdio.py" "$STAGE/skills/memory-use/scripts/"
+cp "$ROOT/scripts/memory_use.py" "$ROOT/scripts/memory_stdio.py" "$ROOT/scripts/wetype_import.py" "$STAGE/skills/memory-use/scripts/"
 cp "$ROOT/LICENSE" "$STAGE/"
 cp "$HERE/README.md" "$HERE/SECURITY.md" "$HERE/.codexignore" "$STAGE/"
 

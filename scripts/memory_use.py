@@ -1557,6 +1557,14 @@ def autosync_run() -> int:
     if not (d / ".git").exists():
         ok, msg = False, f"no repo at {d}"
     else:
+        opts = load_config().get("import_wetype")
+        if opts:
+            opts = opts if isinstance(opts, dict) else {}
+            try:
+                if import_wetype(opts.get("source"), transcript=bool(opts.get("transcript")), quiet=True):
+                    print("wetype import did not commit; run `memory-use import wetype` to see why")
+            except (Exception, SystemExit) as e:   # an import problem must never stop the sync itself
+                print(f"wetype import failed: {e}")
         ok, msg = autosync_once(d)
     now = dt.datetime.now().astimezone().isoformat(timespec="seconds")
     STATE_DIR.mkdir(parents=True, exist_ok=True)
@@ -3122,6 +3130,103 @@ def cmd_note(a) -> int:
     return 0
 
 
+WETYPE_STARTS = STATE_DIR / "wetype-starts.json"
+
+
+def import_wetype(source: Path | None = None, since: dt.date | None = None, transcript: bool = False,
+                  dry_run: bool = False, push: bool = False, quiet: bool = False) -> int:
+    """Write one recordings/<year>/<day>.md per day of finished WeType recaps and commit the changed days."""
+    import wetype_import as wt
+    say = (lambda *_: None) if quiet else print
+    src = Path(source).expanduser() if source else wt.DEFAULT_SOURCE
+    if not (src / "recap-details").is_dir():
+        say(f"no WeType recordings at {src} (install 微信输入法 and use AI 录音笔 first)")
+        return 0
+    d = need_repo().resolve()
+    try:
+        starts = json.loads(WETYPE_STARTS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        starts = {}
+    before = dict(starts)
+    recs, skipped = wt.load_recordings(src, wt.pinned_times(d / wt.SECTION), starts)
+    if starts != before and not dry_run:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(WETYPE_STARTS, json.dumps(starts, indent=1) + "\n")
+    for why in skipped:
+        say(f"skipped {why}")
+    wanted = wt.plan(recs, since, transcript)
+    pending = git("status", "--porcelain", "--untracked-files=all", "--", wt.SECTION, cwd=d).stdout.split("\n")
+    changed, kept = {}, []
+    for rel, text in wanted.items():
+        target = d / rel
+        if target.exists():
+            old = target.read_text(encoding="utf-8")
+            if old == text:
+                if any(line[3:] == rel for line in pending):
+                    changed[rel] = text        # written by an earlier run whose commit failed: retry it
+                continue
+            if wt.edited_by_hand(old):
+                kept.append(rel)
+                continue
+        changed[rel] = text
+    for rel in kept:
+        say(f"kept {rel}: edited by hand since the last import (delete it to regenerate)")
+    if not changed:
+        say(f"up to date: {len(recs)} recording(s), {len(wanted)} day(s)")
+        return 0
+    if dry_run:
+        for rel in changed:
+            say(f"would write {rel}")
+        return 0
+    try:
+        with repository_operation_lock(d):
+            if repository_operation_in_progress(d):
+                say("import skipped: a rebase/merge is in progress")
+                return 1
+            paths = list(changed)
+            readme = f"{wt.SECTION}/README.md"
+            if not (d / readme).exists() or not git("ls-files", "--", readme, cwd=d).stdout.strip():
+                import contextlib
+                import io
+                if not (d / readme).exists():   # else scaffolded by an earlier run whose commit failed
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        cmd_new(argparse.Namespace(name=wt.SECTION, title="录音",
+                                                   desc="录音笔纪要，每天一份，由 memory-use import 自动生成"))
+                paths += [f"{wt.SECTION}/README.md", f"{wt.SECTION}/todo.md", "README.md"]
+                paths += ["AGENTS.md"] if (d / "AGENTS.md").exists() else []
+            for rel, text in changed.items():
+                target = d / rel
+                if target.parent.is_symlink() or target.is_symlink():
+                    raise ValueError(f"unsafe path {rel}")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                atomic_write_text(target, text)
+            days = sorted(Path(rel).stem for rel in changed)
+            span = days[0] if len(days) == 1 else f"{days[0]}..{days[-1]}"
+            args = argparse.Namespace(paths=paths, message=f"recordings: 导入微信输入法录音 {span}",
+                                      trailer=None, no_push=not push)
+            if quiet:
+                import contextlib
+                import io
+                with contextlib.redirect_stdout(io.StringIO()):
+                    return _save_locked(args, d)
+            return _save_locked(args, d)
+    except TimeoutError:
+        say("import skipped: another memory-use operation owns this checkout; retry later")
+        return 1
+
+
+def cmd_import(a) -> int:
+    if a.auto:
+        opts = {"transcript": a.transcript, **({"source": a.source} if a.source else {})}
+        save_config(import_wetype=opts if a.auto == "on" else False)
+        print(f"automatic WeType import {a.auto}" + (" (runs before each autosync"
+              + (", with transcripts)" if a.transcript else ")") if a.auto == "on" else ""))
+        if a.auto == "off":
+            return 0
+    since = dt.date.fromisoformat(a.since) if a.since else None
+    return import_wetype(a.source, since, a.transcript, a.dry_run, a.push)
+
+
 def cmd_mcp(_a) -> int:
     from memory_stdio import serve
     return serve(sys.modules[__name__])
@@ -3143,6 +3248,15 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("note", help="commit one new inbox note locally")
     s.add_argument("--title", required=True); s.add_argument("--body", required=True); s.set_defaults(fn=cmd_note)
     sub.add_parser("mcp", help="serve explicit note tools on stdio").set_defaults(fn=cmd_mcp)
+    s = sub.add_parser("import", help="bring finished recordings into notes, one file per day: wetype (微信输入法 AI 录音笔)")
+    s.add_argument("source_app", choices=["wetype"])
+    s.add_argument("--source", help="WeType VoiceRecorderSessions directory (default: ~/Library/Application Support/WeType/...)")
+    s.add_argument("--since", help="only days on or after YYYY-MM-DD")
+    s.add_argument("--transcript", action="store_true", help="also keep each raw transcript, folded (default: summaries only)")
+    s.add_argument("--dry-run", action="store_true", help="list the day files that would change")
+    s.add_argument("--push", action="store_true", help="push after committing (default: commit locally; autosync pushes)")
+    s.add_argument("--auto", choices=["on", "off"], help="also import before every autosync run")
+    s.set_defaults(fn=cmd_import)
     sub.add_parser("path", help="print the repo path").set_defaults(fn=cmd_path)
     sub.add_parser("clone", help="clone the configured repo if missing").set_defaults(fn=cmd_clone)
     sub.add_parser("doctor", help="check config, repo, sync state, hook, skill install, autosync").set_defaults(fn=cmd_doctor)
