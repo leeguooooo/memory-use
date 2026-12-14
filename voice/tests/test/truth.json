@@ -1,0 +1,44 @@
+[
+ {
+  "speaker": "Tingting",
+  "start": 0.0,
+  "end": 5.19,
+  "text": "大家早上好，今天我们过一下这周的活动上线计划。"
+ },
+ {
+  "speaker": "Reed",
+  "start": 5.89,
+  "end": 11.36,
+  "text": "好的，活动数据今天下午就能出来，我负责把报表整理好。"
+ },
+ {
+  "speaker": "Grandpa",
+  "start": 12.06,
+  "end": 17.07,
+  "text": "服务拆分那块我还没想清楚，周三之前我给一个方案。"
+ },
+ {
+  "speaker": "Tingting",
+  "start": 17.77,
+  "end": 24.04,
+  "text": "那就这么定，Reed 今天出报表，Grandpa 周三前出拆分方案。"
+ },
+ {
+  "speaker": "Reed",
+  "start": 24.74,
+  "end": 29.91,
+  "text": "另外 Ludo 的金币数值还要再调一次，这个我周五之前搞定。"
+ },
+ {
+  "speaker": "Grandpa",
+  "start": 30.61,
+  "end": 34.08,
+  "text": "我顺便把骰子概率的异常数据也查一下。"
+ },
+ {
+  "speaker": "Tingting",
+  "start": 34.78,
+  "end": 39.6,
+  "text": "好，我这边周四找运营确认活动需求。散会。"
+ }
+]
