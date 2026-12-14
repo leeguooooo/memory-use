@@ -15,8 +15,10 @@ import re
 from html.parser import HTMLParser
 from pathlib import Path
 
+import recordings
+
 DEFAULT_SOURCE = Path.home() / "Library" / "Application Support" / "WeType" / "VoiceRecorderSessions"
-SECTION = "recordings"
+SECTION = recordings.SECTION
 MARKER = "<!-- wetype:"
 FINISHED_STATUS = 2
 
@@ -198,59 +200,18 @@ def load_recordings(source: Path = DEFAULT_SOURCE, pins: dict | None = None,
     return recs, skipped
 
 
-def _duration(sec) -> str:
-    try:
-        sec = int(sec)
-    except (TypeError, ValueError):
-        return ""
-    return f"{sec // 3600} 小时 {sec % 3600 // 60} 分" if sec >= 3600 else f"{max(1, round(sec / 60))} 分钟"
-
-
-def _clock(r: dict) -> str:
-    return f"{r['when']:%H:%M}" if r["basis"] == "start" else f"约 {r['when']:%H:%M}"
-
-
-def render_day(day: dt.date, recs: list[dict], transcript: bool = False) -> str:
-    weekday = "一二三四五六日"[day.weekday()]
-    lines = [f"# {day.isoformat()}（{day.month}月{day.day}日 周{weekday}）录音", "",
-             f"> 更新：{day.isoformat()} · 状态：微信输入法 AI 录音笔自动导入 · 复核：不复核", "", "**要点**"]
-    lines += [f"- {_clock(r)} {r['title']}" for r in recs]
+def entries(recs: list[dict]) -> list[dict]:
+    """Recaps as day-note entries (see recordings.render_day)."""
+    out = []
     for r in recs:
         when = (f"{r['when']:%H:%M} 开始录音" if r["basis"] == "start"
                 else f"录音时间未知，纪要生成于 {r['when']:%m-%d %H:%M}")
-        meta = " · ".join(x for x in (when, _duration(r["duration"]), "来源：微信输入法 AI 录音笔") if x)
         at = r["when"].isoformat(timespec="seconds")
-        lines += ["", f"## {_clock(r)} {r['title']}", "",
-                  f"{MARKER}{r['id']} version={r['version']} at={at} {r['basis']} -->", f"_{meta}_", ""]
-        lines.append(r["summary"] or "（没有可读的纪要文字）")
-        if transcript and r["transcript"]:
-            lines += ["", "<details><summary>原文转写</summary>", "", r["transcript"], "", "</details>"]
-    return "\n".join(lines).rstrip() + "\n"
-
-
-STAMP = re.compile(r"\n<!-- memory-use import sha256=([0-9a-f]{64}) -->\n?\Z")
-
-
-def stamped(text: str) -> str:
-    return text + f"\n<!-- memory-use import sha256={hashlib.sha256(text.encode()).hexdigest()} -->\n"
-
-
-def edited_by_hand(existing: str) -> bool:
-    """True when a file we wrote was changed afterwards (or was never ours), so it must not be overwritten."""
-    m = STAMP.search(existing)
-    return not m or hashlib.sha256(existing[:m.start()].encode()).hexdigest() != m.group(1)
-
-
-def day_path(day: dt.date, section: str = SECTION) -> str:
-    return f"{section}/{day:%Y}/{day.isoformat()}.md"
-
-
-def plan(recs: list[dict], since: dt.date | None = None, transcript: bool = False,
-         section: str = SECTION) -> dict[str, str]:
-    """relative path -> full file text, one per day that has recordings."""
-    days: dict[dt.date, list[dict]] = {}
-    for r in recs:
-        day = r["when"].date()
-        if since is None or day >= since:
-            days.setdefault(day, []).append(r)
-    return {day_path(day, section): stamped(render_day(day, items, transcript)) for day, items in sorted(days.items())}
+        out.append({
+            "source": "wetype", "when": r["when"], "basis": r["basis"], "title": r["title"],
+            "marker": f"{MARKER}{r['id']} version={r['version']} at={at} {r['basis']} -->",
+            "meta": " · ".join(x for x in (when, recordings.duration(r["duration"]), "来源：微信输入法 AI 录音笔") if x),
+            "body": r["summary"] or "（没有可读的纪要文字）",
+            "transcript": r["transcript"],
+        })
+    return out
