@@ -70,6 +70,18 @@ Installed with `install.sh` instead of the plugin? Add the same to `~/.claude/se
 }
 ```
 
+## Recordings
+
+`memory-use import wetype` brings finished recordings from WeType's (微信输入法) AI 录音笔 into the notes, one file per day: `recordings/2026/2026-12-14.md` lists that day's recordings under **要点**, then each recording's summary (`--transcript` adds the raw transcript, folded). The first run creates the `recordings/` section.
+
+```sh
+memory-use import wetype --dry-run        # which day files would change
+memory-use import wetype                  # write and commit locally; autosync pushes
+memory-use import wetype --auto on        # also import before every autosync run (add --transcript to keep transcripts)
+```
+
+Only recordings whose summary has finished are imported; the rest wait for the next run. WeType keeps a recording's start time only until its summary is ready, so the import remembers start times it sees (`~/.local/state/memory-use/wetype-starts.json`); with `--auto on` it runs often enough to catch most. Without one, the note says the recording time is unknown and shows when the summary was made. A time is not moved once written. A day file you edit by hand is kept and reported; delete it to regenerate. `--since YYYY-MM-DD` limits the days. The source is WeType's local cache in `~/Library/Application Support/WeType/VoiceRecorderSessions` (macOS), a private format that a WeType update may change.
+
 ## Sync
 
 `memory-use autosync on` (default after `init`) runs every 15 minutes via launchd (macOS), a systemd user timer or cron (Linux), or Task Scheduler (Windows):

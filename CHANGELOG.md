@@ -2,6 +2,10 @@
 
 **English** | [中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+- New `import wetype`: finished recordings from WeType's (微信输入法) AI 录音笔 become one note per day under `recordings/<year>/<date>.md`, with each recording's summary as Markdown; `--transcript` also keeps the raw transcript, folded. A recording's start time is used when WeType kept it locally (remembered between runs, since WeType deletes it once the summary is ready); otherwise the note says the recording time is unknown and gives the summary time. Times are pinned once written. Re-running only rewrites days that changed, retries a commit that failed, and keeps any day file edited by hand. `--auto on` (with its options) runs the import before every autosync. Reads WeType's private local cache, which may change between WeType versions; unreadable or unfinished recordings are skipped.
+
 ## 0.6.0
 
 - Experimental: `secret` can use 1Password through the official `op` CLI: `op://<vault>/<item id>` pointers, stdin-only writes with exact readback, tag-based `hashes` (nested tags included). `put` and `hashes` have only run against a test double, not a real 1Password account. Bitwarden stays the default and is never switched away from automatically: choose 1Password with `secret backend 1password` or `MEMORY_USE_SECRET_BACKEND`. `bw:` pointers keep resolving, `refs` / `lint` never trigger an approval prompt, and `secret hashes` refuses to replace a hash file built from the other backend.

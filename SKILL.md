@@ -27,6 +27,7 @@ python3 $M check [paths]     # secret scan (also the git pre-commit hook)
 python3 $M save vpn/servers.md vpn/todo.md -m "vpn: …" --trailer "Claude-Session: …"
 python3 $M secret find|put|get|refs|hashes|backend …   # password-manager pointers: Bitwarden (bitwarden-use) or, experimental, 1Password (op); optional
 python3 $M remind add "续费 NAS 证书" --due 2026-10-01   # dated reminder → Apple Reminders (macOS, optional)
+python3 $M import wetype                 # 微信输入法 AI 录音笔 → recordings/<year>/<date>.md, one per day (--auto on: every autosync)
 ```
 
 ## Setup, sync, new computer
