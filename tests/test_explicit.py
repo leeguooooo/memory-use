@@ -36,7 +36,7 @@ class Explicit(unittest.TestCase):
         p = self.run_cli('mcp', data=payload)
         self.assertEqual(p.returncode, 0, p.stderr)
         rows = [json.loads(line)['result'] for line in p.stdout.splitlines()]
-        self.assertEqual([t['annotations']['readOnlyHint'] for t in rows[1]['tools']], [True,True,False,False])
+        self.assertEqual([t['annotations']['readOnlyHint'] for t in rows[1]['tools']], [True,True,True,False,False])
         self.assertIn('committed', rows[2]['content'][0]['text'])
         self.assertIn('8300', rows[3]['content'][0]['text'])
         self.assertIn('# notes', rows[4]['content'][0]['text'])

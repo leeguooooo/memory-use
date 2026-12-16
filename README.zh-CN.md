@@ -1,5 +1,7 @@
 # memory-use
 
+[快速召回、安装与回滚](docs/fast-recall.md)
+
 [English](README.md) | **中文**
 
 [更新日志](CHANGELOG.zh-CN.md) · [版本发布与下载](https://github.com/leeguooooo/memory-use/releases) · [使用指南](docs/guide.zh-CN.md)

@@ -15,6 +15,7 @@ def tool(name, description, fields, read_only):
 
 TOOLS = [
     tool("memory_recall", "Find matching private notes locally.", ["query"], True),
+    tool("memory_hint", "Short local advisory only. An empty result has no recommendation.", ["query"], True),
     tool("memory_read", "Read a repository-relative Markdown note.", ["path"], True),
     tool("memory_note", "Create a new note and commit locally. Autosync may later push it.", ["title", "body"], False),
     tool("memory_sync", "Sync the configured notes repository, including eligible settled edits.", [], False),
@@ -27,6 +28,13 @@ def call(mu, params):
     if (not spec or not isinstance(args, dict) or set(args) != set(spec["inputSchema"]["required"])
             or not all(isinstance(value, str) for value in args.values())):
         raise ValueError("invalid tool or arguments")
+    if name == "memory_hint":
+        import os
+        from recall_client import exchange
+        if not 0 < len(args["query"]) <= 1024:
+            raise ValueError("invalid query")
+        return exchange(dict(hook_event_name="hint", session_id=mu._hint_session,
+                             prompt=args["query"], cwd=os.getcwd()))
     if name == "memory_recall":
         return mu.recall_notes(**args)
     if name == "memory_read":
@@ -40,6 +48,8 @@ def call(mu, params):
 
 
 def serve(mu):
+    import uuid
+    mu._hint_session = uuid.uuid4().hex
     for raw in sys.stdin.buffer:
         response = {"jsonrpc": "2.0", "id": None}
         try:
