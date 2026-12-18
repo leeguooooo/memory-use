@@ -13,29 +13,33 @@ import prompt_hook
 
 
 class PromptHookTest(unittest.TestCase):
-    def test_timeout_discards_partial_output_and_reaps_worker(self):
-        with tempfile.TemporaryDirectory() as temp:
-            marker = Path(temp) / "finished"
-            command = [sys.executable, "-c",
-                       "import sys,time; from pathlib import Path; "
-                       "print('partial nudge',flush=True); time.sleep(10); Path(sys.argv[1]).touch()",
-                       str(marker)]
+    def test_hook_past_its_budget_exits_quietly(self):
+        # every event goes through cmd_hook: output held back, process gone before the host's limit
+        code = ("import sys, time; sys.path.insert(0, sys.argv[1]); import memory_use as mu\n"
+                "mu.AS_PROCESS = True; mu.HOOK_BUDGET = 0.3; mu.STARTED = time.monotonic()\n"
+                "def slow(a):\n    print('partial nudge'); time.sleep(10)\n"
+                "mu.hook_event = slow\nmu.cmd_hook(type('A', (), {'event': sys.argv[2]})())\nprint('not reached')\n")
+        for event in ("prompt", "stop", "tool", "session", "compact"):
             started = time.monotonic()
-            self.assertEqual(prompt_hook.run_prompt_hook(command, b"{}", timeout=0.25), b"")
-            self.assertLess(time.monotonic() - started, 3)
-            self.assertFalse(marker.exists())
+            result = subprocess.run([sys.executable, "-c", code, str(mu.TOOL_ROOT / "scripts"), event],
+                                    input=b"{}", capture_output=True, timeout=5)
+            self.assertEqual((result.returncode, result.stdout), (0, b""), event)
+            self.assertLess(time.monotonic() - started, 3, event)
 
-    def test_only_successful_complete_output_is_forwarded(self):
-        code = "import sys; print(sys.stdin.read()); sys.exit(int(sys.argv[1]))"
-        for rc in (0, 1):
-            result = prompt_hook.run_prompt_hook([sys.executable, "-c", code, str(rc)], b"payload")
-            self.assertEqual(result.strip(), b"payload" if rc == 0 else b"")
-        self.assertEqual(prompt_hook.run_prompt_hook(["/missing/memory-use-worker"], b"{}"), b"")
+    def test_hook_in_time_prints_everything(self):
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); import memory_use as mu\n"
+                "mu.AS_PROCESS = True\nmu.hook_event = lambda a: print('一行 nudge')\n"
+                "mu.cmd_hook(type('A', (), {'event': 'prompt'})())\n")
+        result = subprocess.run([sys.executable, "-c", code, str(mu.TOOL_ROOT / "scripts")],
+                                capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.decode("utf-8").strip(), "一行 nudge")
 
     def test_packaged_supervisor_stops_a_slow_worker_before_host_timeout(self):
         with tempfile.TemporaryDirectory() as temp:
             scripts = Path(temp)
             (scripts / "prompt_hook.py").write_bytes((mu.TOOL_ROOT / "scripts/prompt_hook.py").read_bytes())
+            # a hung import: nothing printed, out well before the host's five seconds
             (scripts / "memory_use.py").write_text(
                 "import time\nprint('incomplete nudge',flush=True)\ntime.sleep(20)\n")
             started = time.monotonic()

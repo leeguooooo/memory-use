@@ -1,30 +1,41 @@
 #!/usr/bin/env python3
-"""Bound the Claude Code prompt hook without extending its five-second host timeout."""
+"""UserPromptSubmit entry point: one interpreter, done or silent within three seconds.
+
+It used to start a second Python as a supervised worker. Under heavy load that second startup alone
+could take longer than Claude Code's five-second limit. Now memory_use runs in this process:
+cmd_hook keeps its output back and exits quietly when its budget runs out, and the watchdog
+below also covers a slow import."""
+from contextlib import redirect_stdout
+import io
 import os
 from pathlib import Path
-import subprocess
 import sys
-
+import threading
+import time
 
 PROMPT_TIMEOUT = 3.0
-
-
-def run_prompt_hook(command, payload, timeout=PROMPT_TIMEOUT):
-    """Publish only complete successful output; run() kills and reaps timed-out workers."""
-    try:
-        result = subprocess.run(command, input=payload, stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, timeout=timeout, check=False)
-        return result.stdout if result.returncode == 0 else b""
-    except (OSError, subprocess.TimeoutExpired):
-        return b""
 
 
 def main():
     # Skip the release check even when called outside the packaged hook command.
     os.environ["MEMORY_USE_NO_UPDATE_CHECK"] = "1"
-    os.environ["PYTHONUTF8"] = "1"
-    command = [sys.executable, str(Path(__file__).with_name("memory_use.py")), "hook", "prompt"]
-    sys.stdout.buffer.write(run_prompt_hook(command, sys.stdin.buffer.read()))
+    started = time.monotonic()
+    # Covers the import; from then on cmd_hook's own deadline, counted from `started`, holds back its output.
+    watchdog = threading.Timer(PROMPT_TIMEOUT, os._exit, (0,))
+    watchdog.daemon = True
+    watchdog.start()
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        with redirect_stdout(io.StringIO()):  # nothing printed while importing reaches the host
+            import memory_use
+        watchdog.cancel()
+        memory_use.AS_PROCESS = True
+        memory_use.STARTED = started
+        memory_use.main(["hook", "prompt"])
+    except BaseException:  # fail open: a broken hook must never block the user's message
+        pass
+    finally:
+        watchdog.cancel()
     return 0
 
 

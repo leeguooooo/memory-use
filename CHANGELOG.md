@@ -4,6 +4,7 @@
 
 ## Unreleased
 
+- Hooks hold up better on a loaded machine: the prompt hook no longer starts a second Python, and every hook event (prompt, tool, stop, session, compact) exits quietly with no output if it has not finished 2.5 s after Python has loaded, so a slow hook usually gives up before Claude Code's five-second limit. Starting Python itself is not covered by that limit. Output is printed only when the hook finishes in time.
 - New `import wetype`: finished recordings from WeType's (微信输入法) AI 录音笔 become one note per day under `recordings/<year>/<date>.md`, with each recording's summary as Markdown; `--transcript` also keeps the raw transcript, folded. A recording's start time is used when WeType kept it locally (remembered between runs, since WeType deletes it once the summary is ready); otherwise the note says the recording time is unknown and gives the summary time. Times are pinned once written. Re-running only rewrites days that changed, retries a commit that failed, and keeps any day file edited by hand. `--auto on` (with its options) runs the import before every autosync. Reads WeType's private local cache, which may change between WeType versions; unreadable or unfinished recordings are skipped.
 
 ## 0.6.0

@@ -27,6 +27,9 @@ import unicodedata
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+STARTED = time.monotonic()   # hooks count their budget from here, not from when the hook body starts
+AS_PROCESS = False           # set by the entry points; a hook called in-process (tests) never exits the process
+
 VERSION = "0.8.0"
 TOOL_REPO = "leeguooooo/memory-use"
 INSTALL_URL = f"https://raw.githubusercontent.com/{TOOL_REPO}/main/install.sh"
@@ -2215,15 +2218,47 @@ def forget_nudges(sid: str) -> None:
             seen[sid].pop("concepts", None)
 
 
+HOOK_BUDGET = 2.5  # seconds after import; Claude Code kills hooks at 5 and shows the user an error
+
+
 def cmd_hook(a) -> int:
+    """Run one hook with a deadline. Its output is held back and printed only when the hook finishes in time.
+    Past the deadline the process exits 0 with no output. Under heavy load, a quiet hook is better than
+    the host killing it and showing a timeout error."""
+    import io
+    import threading
+    from contextlib import redirect_stdout
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    out, gate, finished = io.StringIO(), threading.Lock(), []
+
+    def give_up() -> None:
+        with gate:
+            if not finished:
+                os._exit(0)  # the OS releases our file locks; a half-written temp file is left, never a torn state file
+
+    timer = threading.Timer(max(0.0, HOOK_BUDGET - (time.monotonic() - STARTED)), give_up)
+    timer.daemon = True
+    if AS_PROCESS:
+        timer.start()
+    try:
+        with redirect_stdout(out):
+            hook_event(a)
+    finally:
+        with gate:
+            finished.append(True)
+            timer.cancel()
+            sys.stdout.write(out.getvalue())
+            sys.stdout.flush()
+    return 0
+
+
+def hook_event(a) -> None:
     """Claude Code hooks. prompt: nudge to recall when the message names something the notes know.
     tool: the same nudge when a failed command touches something the notes know (PostToolUseFailure).
     stop: after such a failure, once, ask whether the way past it belongs in the notes (Stop).
     session: one line only when the memory is not healthy (no repo, autosync failing). Never fails the host."""
     try:
-        # Hosts speak UTF-8 on these pipes whatever the locale says.
-        if hasattr(sys.stdout, "reconfigure"):
-            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
         d = repo_dir()
         if a.event == "session":
             if not (d / ".git").exists():
@@ -2232,20 +2267,20 @@ def cmd_hook(a) -> int:
                 problem = autosync_problem(autosync_state())
                 if problem:
                     print(f"memory-use: {problem}; run `memory-use sync` / `doctor` before relying on the notes")
-            return 0
+            return
         raw = sys.stdin.buffer.read().decode("utf-8", "replace") if hasattr(sys.stdin, "buffer") else sys.stdin.read()
         if a.event == "compact":
             forget_nudges(str(json.loads(raw, strict=False).get("session_id") or ""))
-            return 0
+            return
         if a.event == "stop":
             if (d / ".git").exists() and (msg := stop_reminder(d, json.loads(raw, strict=False))):
                 print(json.dumps({"decision": "block", "reason": msg}))
-            return 0
+            return
         if a.event == "tool":
             # plain stdout of a PostToolUseFailure hook only reaches the debug log; additionalContext reaches the model
             if (d / ".git").exists() and (msg := tool_failure_nudge(d, json.loads(raw, strict=False))):
                 print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUseFailure", "additionalContext": msg}}))
-            return 0
+            return
         try:
             ev = json.loads(raw, strict=False) if raw.strip().startswith("{") else {"prompt": raw}
         except ValueError:
@@ -2253,7 +2288,7 @@ def cmd_hook(a) -> int:
         # a background agent finishing arrives as a prompt too; its report is not something the user asked about
         prompt = TASK_NOTE.sub(" ", str(ev.get("prompt") or ""))
         if not prompt.strip() or not (d / ".git").exists():
-            return 0
+            return
         # an absolute path pasted into the message (/Users/me/github.com/memory-use/…) is not a topic
         hits = not_yet_nudged(str(ev.get("session_id") or ""), prompt_mentions(d, ABS_PATH.sub(" ", prompt)))
         if hits:
@@ -2261,7 +2296,6 @@ def cmd_hook(a) -> int:
                   f"`memory-use brief {' '.join(h.split()[0] for h in hits)}` and read the matching notes.")
     except Exception as e:
         log_hook_error(a.event, e)
-    return 0
 
 
 def cmd_sync(_a) -> int:
@@ -3336,4 +3370,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    AS_PROCESS = True
     sys.exit(main())
