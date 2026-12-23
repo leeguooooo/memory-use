@@ -3167,29 +3167,43 @@ def cmd_note(a) -> int:
 WETYPE_STARTS = STATE_DIR / "wetype-starts.json"
 
 
-def import_wetype(source: Path | None = None, since: dt.date | None = None, transcript: bool = False,
-                  dry_run: bool = False, push: bool = False, quiet: bool = False) -> int:
-    """Write one recordings/<year>/<day>.md per day of finished WeType recaps and commit the changed days."""
+VOICE_DIR = Path(os.environ.get("MEMORY_USE_VOICE_DIR", Path.home() / ".local" / "share" / "memory-use" / "voice"))
+
+
+def import_recordings(source: Path | None = None, since: dt.date | None = None, transcript: bool = False,
+                      dry_run: bool = False, push: bool = False, quiet: bool = False) -> int:
+    """Write recordings/<year>/<day>.md from every source (WeType recaps, voice recordings) and commit changed days."""
+    import recordings as rc
     import wetype_import as wt
     say = (lambda *_: None) if quiet else print
     src = Path(source).expanduser() if source else wt.DEFAULT_SOURCE
-    if not (src / "recap-details").is_dir():
-        say(f"no WeType recordings at {src} (install 微信输入法 and use AI 录音笔 first)")
+    have_wetype = (src / "recap-details").is_dir()
+    have_voice = (VOICE_DIR / "out").is_dir()
+    if not have_wetype and not have_voice:
+        say(f"no recordings yet: no WeType cache at {src} and no voice recordings in {VOICE_DIR / 'out'}")
         return 0
     d = need_repo().resolve()
-    try:
-        starts = json.loads(WETYPE_STARTS.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        starts = {}
-    before = dict(starts)
-    recs, skipped = wt.load_recordings(src, wt.pinned_times(d / wt.SECTION), starts)
-    if starts != before and not dry_run:
-        STATE_DIR.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(WETYPE_STARTS, json.dumps(starts, indent=1) + "\n")
+    entries, skipped = [], []
+    if have_wetype:
+        try:
+            starts = json.loads(WETYPE_STARTS.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            starts = {}
+        before = dict(starts)
+        recs, why = wt.load_recordings(src, wt.pinned_times(d / rc.SECTION), starts)
+        if starts != before and not dry_run:
+            STATE_DIR.mkdir(parents=True, exist_ok=True)
+            atomic_write_text(WETYPE_STARTS, json.dumps(starts, indent=1) + "\n")
+        entries += wt.entries(recs)
+        skipped += why
+    if have_voice:
+        ve, why = rc.voice_entries(VOICE_DIR / "out")
+        entries += ve
+        skipped += why
     for why in skipped:
         say(f"skipped {why}")
-    wanted = wt.plan(recs, since, transcript)
-    pending = git("status", "--porcelain", "--untracked-files=all", "--", wt.SECTION, cwd=d).stdout.split("\n")
+    wanted = rc.plan(entries, since, transcript, VOICE_DIR / "voices.db")
+    pending = git("status", "--porcelain", "--untracked-files=all", "--", rc.SECTION, cwd=d).stdout.split("\n")
     changed, kept = {}, []
     for rel, text in wanted.items():
         target = d / rel
@@ -3199,14 +3213,14 @@ def import_wetype(source: Path | None = None, since: dt.date | None = None, tran
                 if any(line[3:] == rel for line in pending):
                     changed[rel] = text        # written by an earlier run whose commit failed: retry it
                 continue
-            if wt.edited_by_hand(old):
+            if rc.edited_by_hand(old):
                 kept.append(rel)
                 continue
         changed[rel] = text
     for rel in kept:
         say(f"kept {rel}: edited by hand since the last import (delete it to regenerate)")
     if not changed:
-        say(f"up to date: {len(recs)} recording(s), {len(wanted)} day(s)")
+        say(f"up to date: {len(entries)} recording(s), {len(wanted)} day(s)")
         return 0
     if dry_run:
         for rel in changed:
@@ -3218,15 +3232,15 @@ def import_wetype(source: Path | None = None, since: dt.date | None = None, tran
                 say("import skipped: a rebase/merge is in progress")
                 return 1
             paths = list(changed)
-            readme = f"{wt.SECTION}/README.md"
+            readme = f"{rc.SECTION}/README.md"
             if not (d / readme).exists() or not git("ls-files", "--", readme, cwd=d).stdout.strip():
                 import contextlib
                 import io
                 if not (d / readme).exists():   # else scaffolded by an earlier run whose commit failed
                     with contextlib.redirect_stdout(io.StringIO()):
-                        cmd_new(argparse.Namespace(name=wt.SECTION, title="录音",
-                                                   desc="录音笔纪要，每天一份，由 memory-use import 自动生成"))
-                paths += [f"{wt.SECTION}/README.md", f"{wt.SECTION}/todo.md", "README.md"]
+                        cmd_new(argparse.Namespace(name=rc.SECTION, title="录音",
+                                                   desc="录音纪要，每天一份，由 memory-use import / voice 自动生成"))
+                paths += [f"{rc.SECTION}/README.md", f"{rc.SECTION}/todo.md", "README.md"]
                 paths += ["AGENTS.md"] if (d / "AGENTS.md").exists() else []
             for rel, text in changed.items():
                 target = d / rel
@@ -3236,7 +3250,7 @@ def import_wetype(source: Path | None = None, since: dt.date | None = None, tran
                 atomic_write_text(target, text)
             days = sorted(Path(rel).stem for rel in changed)
             span = days[0] if len(days) == 1 else f"{days[0]}..{days[-1]}"
-            args = argparse.Namespace(paths=paths, message=f"recordings: 导入微信输入法录音 {span}",
+            args = argparse.Namespace(paths=paths, message=f"recordings: 导入录音 {span}",
                                       trailer=None, no_push=not push)
             if quiet:
                 import contextlib
@@ -3249,16 +3263,84 @@ def import_wetype(source: Path | None = None, since: dt.date | None = None, tran
         return 1
 
 
+import_wetype = import_recordings   # 0.7.x name
+
+
+def import_options() -> dict:
+    opts = load_config().get("import_wetype")
+    return opts if isinstance(opts, dict) else {}
+
+
 def cmd_import(a) -> int:
     if a.auto:
         opts = {"transcript": a.transcript, **({"source": a.source} if a.source else {})}
         save_config(import_wetype=opts if a.auto == "on" else False)
-        print(f"automatic WeType import {a.auto}" + (" (runs before each autosync"
+        print(f"automatic recordings import {a.auto}" + (" (runs before each autosync"
               + (", with transcripts)" if a.transcript else ")") if a.auto == "on" else ""))
         if a.auto == "off":
             return 0
     since = dt.date.fromisoformat(a.since) if a.since else None
-    return import_wetype(a.source, since, a.transcript, a.dry_run, a.push)
+    return import_recordings(a.source, since, a.transcript, a.dry_run, a.push)
+
+
+# ---------------------------------------------------------------- voice (optional component)
+
+
+def voice_python() -> Path:
+    return VOICE_DIR / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def run_voice(*args: str) -> int:
+    py = voice_python()
+    if not py.exists():
+        print("voice is not set up on this computer: run 'memory-use voice setup' (about 300 MB of models and packages)")
+        return 1
+    env = {**os.environ, "VM_HOME": str(VOICE_DIR)}
+    return subprocess.run([str(py), str(TOOL_ROOT / "voice" / "vm.py"), *args], env=env).returncode
+
+
+def voice_setup() -> int:
+    VOICE_DIR.mkdir(parents=True, exist_ok=True)
+    os.chmod(VOICE_DIR, 0o700)
+    req = TOOL_ROOT / "voice" / "requirements.txt"
+    venv = VOICE_DIR / "venv"
+    uv = shutil.which("uv")
+    if uv:   # uv brings its own Python, so the system one's version does not matter
+        steps = [[uv, "venv", "-q", "--allow-existing", "--python", "3.13", str(venv)],
+                 [uv, "pip", "install", "-q", "--python", str(voice_python()), "-r", str(req)]]
+    else:
+        steps = [[sys.executable, "-m", "venv", str(venv)],
+                 [str(voice_python()), "-m", "pip", "install", "-q", "-r", str(req)]]
+    for cmd in steps:
+        print("$ " + " ".join(shlex.quote(c) for c in cmd), flush=True)
+        if subprocess.run(cmd).returncode:
+            print("voice setup failed at that step (sherpa-onnx needs Python 3.9-3.13; installing uv fixes this)")
+            return 1
+    if not shutil.which("ffmpeg"):
+        print("note: ffmpeg not found; only 16 kHz WAV files can be processed until it is installed")
+    return run_voice("fetch-models")
+
+
+def cmd_voice(a) -> int:
+    if a.action == "setup":
+        return voice_setup()
+    if a.action == "enroll":
+        return run_voice("enroll", a.name, *[str(Path(f).resolve()) for f in a.files])
+    if a.action in ("people", "tasks"):
+        return run_voice(a.action)
+    if a.action == "process":
+        args = ["process", str(Path(a.file).resolve())] + (["--start", a.start] if a.start else []) + \
+            (["--no-extract"] if a.no_extract else [])
+        code = run_voice(*args)
+        if code:
+            return code
+    elif a.action == "label":
+        code = run_voice("label", a.speaker, a.name)
+        if code:
+            return code
+    # the day notes change: re-render them (after label, the new name replaces the unknown one everywhere)
+    opts = import_options()
+    return import_recordings(opts.get("source"), transcript=bool(opts.get("transcript")), push=a.push)
 
 
 def cmd_mcp(_a) -> int:
@@ -3282,8 +3364,10 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("note", help="commit one new inbox note locally")
     s.add_argument("--title", required=True); s.add_argument("--body", required=True); s.set_defaults(fn=cmd_note)
     sub.add_parser("mcp", help="serve explicit note tools on stdio").set_defaults(fn=cmd_mcp)
-    s = sub.add_parser("import", help="bring finished recordings into notes, one file per day: wetype (微信输入法 AI 录音笔)")
-    s.add_argument("source_app", choices=["wetype"])
+    s = sub.add_parser("import", help="write recordings into notes, one file per day, from every source: "
+                                      "WeType (微信输入法 AI 录音笔) recaps and voice recordings")
+    s.add_argument("source_app", nargs="?", choices=["wetype", "all"], default="all",
+                   help="kept for compatibility: every source is always merged into the day notes")
     s.add_argument("--source", help="WeType VoiceRecorderSessions directory (default: ~/Library/Application Support/WeType/...)")
     s.add_argument("--since", help="only days on or after YYYY-MM-DD")
     s.add_argument("--transcript", action="store_true", help="also keep each raw transcript, folded (default: summaries only)")
@@ -3291,6 +3375,19 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--push", action="store_true", help="push after committing (default: commit locally; autosync pushes)")
     s.add_argument("--auto", choices=["on", "off"], help="also import before every autosync run")
     s.set_defaults(fn=cmd_import)
+    s = sub.add_parser("voice", help="optional: recognise speakers in recordings, track people and tasks (run 'voice setup' first)")
+    vs = s.add_subparsers(dest="action", required=True)
+    vs.add_parser("setup", help="create the voice venv and download models (~300 MB)")
+    v = vs.add_parser("enroll", help="add voice samples for a person"); v.add_argument("name"); v.add_argument("files", nargs="+")
+    v = vs.add_parser("process", help="speakers + transcript + people/tasks of one recording, then update its day note")
+    v.add_argument("file"); v.add_argument("--start", help="recording start, ISO time (default: file time)")
+    v.add_argument("--no-extract", action="store_true", help="skip the LLM step (summary, people, tasks)")
+    v.add_argument("--push", action="store_true")
+    v = vs.add_parser("label", help="name an unknown speaker, e.g. label 未知说话人#1 老张")
+    v.add_argument("speaker"); v.add_argument("name"); v.add_argument("--push", action="store_true")
+    vs.add_parser("people", help="people and their voiceprints")
+    vs.add_parser("tasks", help="open tasks from recordings")
+    s.set_defaults(fn=cmd_voice)
     sub.add_parser("path", help="print the repo path").set_defaults(fn=cmd_path)
     sub.add_parser("clone", help="clone the configured repo if missing").set_defaults(fn=cmd_clone)
     sub.add_parser("doctor", help="check config, repo, sync state, hook, skill install, autosync").set_defaults(fn=cmd_doctor)

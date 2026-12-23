@@ -72,7 +72,7 @@ Installed with `install.sh` instead of the plugin? Add the same to `~/.claude/se
 
 ## Recordings
 
-`memory-use import wetype` brings finished recordings from WeType's (微信输入法) AI 录音笔 into the notes, one file per day: `recordings/2026/2026-12-14.md` lists that day's recordings under **要点**, then each recording's summary (`--transcript` adds the raw transcript, folded). The first run creates the `recordings/` section.
+`memory-use import` brings finished recordings from WeType's (微信输入法) AI 录音笔 into the notes, one file per day: `recordings/2026/2026-12-14.md` lists that day's recordings under **要点**, then each recording's summary (`--transcript` adds the raw transcript, folded). The first run creates the `recordings/` section.
 
 ```sh
 memory-use import wetype --dry-run        # which day files would change
@@ -81,6 +81,19 @@ memory-use import wetype --auto on        # also import before every autosync ru
 ```
 
 Only recordings whose summary has finished are imported; the rest wait for the next run. WeType keeps a recording's start time only until its summary is ready, so the import remembers start times it sees (`~/.local/state/memory-use/wetype-starts.json`); with `--auto on` it runs often enough to catch most. Without one, the note says the recording time is unknown and shows when the summary was made. A time is not moved once written. A day file you edit by hand is kept and reported; delete it to regenerate. `--since YYYY-MM-DD` limits the days. The source is WeType's local cache in `~/Library/Application Support/WeType/VoiceRecorderSessions` (macOS), a private format that a WeType update may change.
+
+### Voice (optional)
+
+`memory-use voice` recognises who is speaking in your own recordings and writes them into the same day notes. It needs its own environment, made once with `memory-use voice setup` (sherpa-onnx and Mandarin models, about 300 MB, in `~/.local/share/memory-use/voice`); the core tool stays standard-library only.
+
+```sh
+memory-use voice enroll 婷婷 tingting.m4a                    # voice samples for a person
+memory-use voice process meeting.m4a --start 2026-12-15T10:00  # speakers, transcript, people/tasks → day note, committed
+memory-use voice label 未知说话人#1 老张                       # name a voice; earlier notes and tasks follow
+memory-use voice tasks                                       # tasks still open
+```
+
+Voiceprints are biometric data: they stay in `voices.db` on this computer and are never committed or sent to the model; only the transcript text goes to Claude for the summary. A match grows a person's voiceprints only when it is confident, so one wrong match does not spread. Design and measured results: [voice-design.zh-CN.md](voice-design.zh-CN.md).
 
 ## Sync
 

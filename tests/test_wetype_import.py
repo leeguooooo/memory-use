@@ -26,6 +26,7 @@ class WeTypeImportTest(MemoryUseCase):
     def setUp(self):
         super().setUp()
         mu.WETYPE_STARTS = Path(self.tmp.name) / "starts.json"
+        mu.VOICE_DIR = Path(self.tmp.name) / "voice"
         self.src = Path(self.tmp.name) / "wetype"
         (self.src / "recap-details").mkdir(parents=True)
         (self.src / "local-sessions").mkdir()
@@ -128,7 +129,7 @@ class WeTypeImportTest(MemoryUseCase):
     def test_missing_source_is_not_an_error(self):
         code, out = self.run_cmd("import", "wetype", "--source", str(self.src / "nope"))
         self.assertEqual(code, 0)
-        self.assertIn("no WeType recordings", out)
+        self.assertIn("no recordings yet", out)
 
     def test_auto_flag_runs_import_inside_autosync(self):
         self.run_cmd("import", "wetype", "--source", str(self.src / "nope"), "--auto", "on", "--transcript")

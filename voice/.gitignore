@@ -1,0 +1,3 @@
+*.wav
+*.aiff
+__pycache__/
