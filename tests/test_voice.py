@@ -97,6 +97,33 @@ class VoiceTest(MemoryUseCase):
         self.assertIn("2 分钟", day)
         self.assertIn("还没整理", day)
 
+    def test_label_renames_only_that_unknown_speaker(self):
+        import argparse
+        import importlib.util
+        import types
+        audio = {n: types.ModuleType(n) for n in ("numpy", "sherpa_onnx", "soundfile")}
+        audio["numpy"].ndarray = object
+        spec = importlib.util.spec_from_file_location("vm_under_test", Path(mu.__file__).parents[1] / "voice" / "vm.py")
+        vm = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, audio):
+            spec.loader.exec_module(vm)
+        vm.DB, vm.OUT = Path(self.tmp.name) / "label.db", Path(self.tmp.name) / "label-out"
+        vm.OUT.mkdir()
+        c = vm.db()
+        for _ in range(10):
+            vm.person(c, vm.new_unknown(c), known=False)
+        c.commit()
+        rec = vm.OUT / "a.json"
+        rec.write_text(json.dumps({"turns": [{"speaker": "未知说话人#1"}, {"speaker": "未知说话人#10"}],
+                                   "memory": {"summary": "未知说话人#1和未知说话人#10开会"}}, ensure_ascii=False))
+        vm.cmd_label(argparse.Namespace(speaker="未知说话人#1", name='老"张'))
+        got = json.loads(rec.read_text())
+        self.assertEqual([t["speaker"] for t in got["turns"]], ['老"张', "未知说话人#10"])
+        self.assertEqual(got["memory"]["summary"], '老"张和未知说话人#10开会')
+        with self.assertRaises(SystemExit):
+            vm.cmd_label(argparse.Namespace(speaker='老"张', name='老"张'))
+        self.assertIn(('老"张',), c.execute("select name from people").fetchall())
+
     def test_voice_needs_setup(self):
         code, out = self.run_cmd("voice", "people")
         self.assertEqual(code, 1)

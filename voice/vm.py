@@ -18,6 +18,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -139,7 +140,8 @@ def new_unknown(c) -> str:
     """未知说话人#N, never reused: tasks and notes keep pointing at the same voice after others are named."""
     c.execute("insert into counters(name, value) values ('unknown', 1) "
               "on conflict(name) do update set value = value + 1")
-    return f"未知说话人#{c.execute("select value from counters where name='unknown'").fetchone()[0]}"
+    n = c.execute("select value from counters where name='unknown'").fetchone()[0]
+    return f"未知说话人#{n}"
 
 
 def person(c, name: str, known: bool = True) -> int:
@@ -367,7 +369,17 @@ def cmd_tasks(_a):
         print(f"#{tid}\t{owner or '?'}\t{due or '-'}\t{text}")
 
 
+def rename_in_json(text: str, old: str, new: str) -> str:
+    """Rename a speaker inside JSON text. A numbered label never matches a longer number (#1 is not #10)."""
+    def quoted(s: str) -> str:
+        return json.dumps(s, ensure_ascii=False)[1:-1]
+    end = r"(?!\d)" if old[-1:].isdigit() else ""
+    return re.sub(re.escape(quoted(old)) + end, lambda _m: quoted(new), text)
+
+
 def cmd_label(a):
+    if a.speaker == a.name:   # would delete the person and orphan their voiceprints
+        raise SystemExit("the new name is the same as the old one")
     c = db()
     src = c.execute("select id from people where name=?", (a.speaker,)).fetchone()
     if not src:
@@ -380,8 +392,9 @@ def cmd_label(a):
     for f in OUT.glob("*.json"):   # earlier recordings name the voice too
         rec = json.loads(f.read_text())
         text = json.dumps(rec, ensure_ascii=False)
-        if a.speaker in text:
-            f.write_text(text.replace(a.speaker, a.name))
+        renamed = rename_in_json(text, a.speaker, a.name)
+        if renamed != text:
+            f.write_text(renamed)
     c.commit()
     print(f"{a.speaker} -> {a.name}")
 
