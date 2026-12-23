@@ -6,6 +6,18 @@
 
 Long-term memory for Claude Code and Codex, stored as Markdown in **your own private Git repository**. Recall what you already know before work, then save verified changes for the next session or computer.
 
+<p align="center">
+  <a href="#install">Install</a> · <a href="#use">Use</a>
+</p>
+
+**Try a lookup after setup**
+
+```sh
+memory-use recall "deployment checklist" --json
+```
+
+Replace the phrase with a topic in your notes. This searches locally. Check any commands against the current project before using them. Save a correction only when you want it available in future sessions.
+
 ## Technical strengths
 
 | Strength | What you get |
