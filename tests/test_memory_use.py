@@ -1403,5 +1403,29 @@ exit 1
         self.assertEqual(self.hook.read_text(), custom)
 
 
+
+class UpdateNoticeOptOut(unittest.TestCase):
+    VARS = ("CI", "MEMORY_USE_NO_UPDATE_CHECK", "USE_NO_UPDATE_CHECK", "USE_NO_AUTOUPDATE")
+
+    def test_each_variable_silences_the_notice(self):
+        with tempfile.TemporaryDirectory() as cache:
+            stamp = Path(cache) / "memory-use" / "update-check.json"
+            stamp.parent.mkdir()
+            stamp.write_text(json.dumps({"checked_at": int(time.time()), "latest": "99.0.0"}))
+            clean = {k: v for k, v in os.environ.items() if k not in self.VARS}
+
+            def notice(**extra):
+                err = io.StringIO()
+                with patch.dict(os.environ, {**clean, "XDG_CACHE_HOME": cache, **extra}, clear=True), \
+                        contextlib.redirect_stderr(err):
+                    mu.update_notice()
+                return err.getvalue()
+
+            self.assertIn("memory-use 99.0.0 is available", notice())
+            for name in self.VARS:
+                with self.subTest(name=name):
+                    self.assertEqual(notice(**{name: "1"}), "")
+
+
 if __name__ == "__main__":
     unittest.main()

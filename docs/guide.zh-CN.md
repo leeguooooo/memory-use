@@ -108,7 +108,7 @@ memory-use migrate --push   # 先推上去
 | `~/.config/memory-use/config.json` | `{"repo": "你/notes", "dir": "~/github.com/notes"}`，由 `init` 写入 |
 | `MEMORY_USE_DIR` / `MEMORY_USE_REPO` | 覆盖仓库路径 / 仓库名 |
 | `~/.config/memory-use/known-secrets` | 要拦的真实密钥，一行一个，不进 git |
-| `MEMORY_USE_NO_UPDATE_CHECK=1` | 关掉每天一次的新版本提示 |
+| `MEMORY_USE_NO_UPDATE_CHECK=1` / `USE_NO_AUTOUPDATE=1` | 关掉每天一次的新版本提示 |
 
 纯标准库 Python 3.9+，无依赖。测试：`python3 -m unittest discover -s tests`。
 

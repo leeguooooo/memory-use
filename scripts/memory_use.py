@@ -1751,7 +1751,7 @@ def cmd_upgrade(a) -> int:
 
 def update_notice() -> None:
     """At most once a day, one stderr line when a newer release exists (family convention)."""
-    if os.environ.get("CI") or os.environ.get("MEMORY_USE_NO_UPDATE_CHECK") or os.environ.get("USE_NO_UPDATE_CHECK"):
+    if any(os.environ.get(k) for k in ("CI", "MEMORY_USE_NO_UPDATE_CHECK", "USE_NO_UPDATE_CHECK", "USE_NO_AUTOUPDATE")):
         return
     cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "memory-use" / "update-check.json"
     try:
