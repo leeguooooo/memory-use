@@ -30,7 +30,7 @@ from urllib.parse import unquote, urlsplit
 STARTED = time.monotonic()   # hooks count their budget from here, not from when the hook body starts
 AS_PROCESS = False           # set by the entry points; a hook called in-process (tests) never exits the process
 
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 TOOL_REPO = "leeguooooo/memory-use"
 INSTALL_URL = f"https://raw.githubusercontent.com/{TOOL_REPO}/main/install.sh"
 DEFAULT_NAME = "personal-memory"
