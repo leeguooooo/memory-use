@@ -1,0 +1,19 @@
+{
+  "server": "memory-use",
+  "bin": "memory-use",
+  "json_flag": "--json",
+  "tools": [
+    {
+      "name": "memory_recall",
+      "argv": [
+        "recall",
+        "{query}"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    }
+  ]
+}
