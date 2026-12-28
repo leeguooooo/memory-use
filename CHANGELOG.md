@@ -4,6 +4,7 @@
 
 ## Unreleased
 
+- The secret check now recognises about 30 more token formats when they stand alone in a note, without `KEY=` in front: new-style Cloudflare tokens, Docker, xAI, Groq, Supabase, DigitalOcean, SendGrid, Linear, Notion, Sentry, Google OAuth, 1Password service accounts and others, plus Slack and Discord webhook URLs, session cookies and `curl -u user:password`. Tokens written straight after Chinese text (`令牌ghp_…`) are caught too, also for the formats it already knew.
 - `USE_NO_AUTOUPDATE=1` silences the once-a-day "new version" line, like `MEMORY_USE_NO_UPDATE_CHECK`. Releases also carry `memory-use.tar.gz` (no version in the name) and one `SHA256SUMS`.
 
 - New optional `voice` component: `memory-use voice setup` builds its own venv (sherpa-onnx, about 300 MB with models) so the core stays standard-library only. `voice process <audio>` finds who spoke when, names voices from a local voiceprint library (unknown voices become `未知说话人#N`, named later with `voice label`), transcribes Mandarin with SenseVoice, and asks Claude for a title, summary, people, tasks and decisions; tasks from earlier days are updated when a later recording reports on them. Voiceprints stay in `~/.local/share/memory-use/voice/voices.db` and never go to git or the model. Tested only on synthetic speech so far.

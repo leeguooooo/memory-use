@@ -405,14 +405,28 @@ def rank(root: Path, terms: list[str], include_archive: bool = False, top: int |
 
 PATTERNS = [
     ("private key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
-    ("GitHub token", re.compile(r"\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{40,}")),
-    ("OpenAI/Anthropic key", re.compile(r"\bsk-(ant-|proj-)?[A-Za-z0-9_-]{20,}")),
-    ("AWS key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
-    ("Slack token", re.compile(r"\bxox[abpors]-[A-Za-z0-9-]{10,}")),
-    ("JWT", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")),
+    # re.A: \b also starts a token written straight after Chinese text (「令牌ghp_…」)
+    ("GitHub token", re.compile(r"\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{40,}", re.A)),
+    ("OpenAI/Anthropic key", re.compile(r"\bsk-(ant-|proj-)?[A-Za-z0-9_-]{20,}", re.A)),
+    ("AWS key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b", re.A)),
+    ("Slack token", re.compile(r"\bxox[abpors]-[A-Za-z0-9-]{10,}|\bxapp-\d-[A-Za-z0-9-]{20,}", re.A)),
+    ("JWT", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}", re.A)),
     ("Cloudflare API token", re.compile(r"\bCF_API_TOKEN\s*=\s*[A-Za-z0-9_-]{30,}")),
     ("vendor token", re.compile(r"\b(?:[sr]k_live_[A-Za-z0-9]{16,}|npm_[A-Za-z0-9]{30,}|glpat-[\w-]{20,}|hf_[A-Za-z0-9]{30,}"
-                                r"|AIza[\w-]{35}|tskey-[a-z]+-[\w-]{20,}|\d{8,10}:AA[\w-]{32,})")),
+                                r"|AIza[\w-]{35}|tskey-[a-z]+-[\w-]{20,}|\d{8,10}:AA[\w-]{32,}"
+                                r"|cf(?:k|ut|at)_[\w-]{40,}|dckr_[po]at_[\w-]{20,}|do[opr]_v1_[a-f0-9]{64}"
+                                r"|xai-\w{60,}|gsk_[A-Za-z0-9]{40,}|r8_[A-Za-z0-9]{30,}|pplx-[A-Za-z0-9]{40,}"
+                                r"|sbp_[a-f0-9]{40}|sb_secret_[\w-]{20,}|napi_[a-z0-9]{40,}|vc[ipark]_[A-Za-z0-9]{24,}"
+                                r"|SG\.[\w-]{16,}\.[\w-]{32,}|lin_api_[A-Za-z0-9]{32,}|ntn_[A-Za-z0-9]{40,}"
+                                r"|sntryu_[a-f0-9]{64}|sntrys_[\w+/=]{40,}|glsa_[A-Za-z0-9]{32}_[A-Fa-f0-9]{8}|figd_[\w-]{40,}"
+                                r"|GOCSPX-[\w-]{28}|ya29\.[\w.-]{20,}|pypi-AgE[\w-]{50,}|ops_eyJ[A-Za-z0-9+/=]{100,}"
+                                r"|whsec_[A-Za-z0-9]{32,}|shp(?:at|ca|pa|ss)_[a-fA-F0-9]{32}|AGE-SECRET-KEY-1[A-Z0-9]{58})", re.A)),
+    ("webhook URL", re.compile(r"(?i)\bhooks\.slack\.com/(?:services|workflows|triggers)/T\w+/\w+/(?:\d+/)?[a-z0-9]{20,}"
+                               r"|\bdiscord(?:app)?\.com/api/(?:v\d+/)?webhooks/\d{17,20}/[\w-]{60,}", re.A)),
+    # A long value with a digit in it: `Cookie: theme=dark` and prose about cookies pass.
+    ("session cookie", re.compile(r"(?i)\b(?:set-)?cookie[\"']?\s*[:=]\s*[\"']?(?:[^\s=;\"'`]+=[^\s;\"'`]*;\s*)*"
+                                  r"[^\s=;\"'`]+=(?=[^\s;\"'`]*\d)[\w%+/.~|:=-]{20,}", re.A)),
+    ("assignment of a secret", re.compile(r"\bcurl\b[^|;]{0,300}?\s(?:-u\s*|--user[ =])[\"']?[^\s:\"'`]+:(?P<val>[^\s\"'`]{6,})", re.A)),
     ("assignment of a secret", re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://[^\s:/@]+:(?P<val>[^\s/@]{6,})@")),
     ("assignment of a secret", re.compile(r"(?i)\bauthorization[\"']?\s*[:=]\s*[\"']?(?:bearer|basic|token)\s+(?P<val>[^\s\"'`]{8,})")),
     ("assignment of a secret", re.compile(r"\b(?:mysql\w*|mariadb)\b.*\s-p(?P<val>[^\s\"'`]{6,})")),
