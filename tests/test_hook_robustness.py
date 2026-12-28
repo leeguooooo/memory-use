@@ -100,6 +100,44 @@ class AutosyncCommitTest(unittest.TestCase):
 
 
 class SecretScanTest(unittest.TestCase):
+    V = "abcd1234EFGH5678ijkl9012MNOP3456qrst7890" * 4   # synthetic; prefixes are split so no scanner takes this file for a leak
+    HEX = "0123456789abcdef" * 4
+
+    def tokens(self):
+        v, h = self.V, self.HEX
+        return ["cf" + "ut_" + v[:48], "cf" + "at_" + v[:48], "cf" + "k_" + v[:48], "dckr" + "_pat_" + v[:27], "dop" + "_v1_" + h,
+                "xai" + "-" + v[:80], "gsk" + "_" + v[:52], "r8" + "_" + v[:37], "pplx" + "-" + v[:48], "sbp" + "_" + h[:40],
+                "sb_sec" + "ret_" + v[:30], "napi" + "_" + v.lower()[:64], "vcp" + "_" + v[:56], "SG" + "." + v[:22] + "." + v[:43],
+                "lin" + "_api_" + v[:40], "ntn" + "_" + v[:46], "sntryu" + "_" + h, "sntrys" + "_" + v[:80], "glsa" + "_" + v[:32] + "_" + h[:8],
+                "figd" + "_" + v[:43], "GOC" + "SPX-" + v[:28], "ya29" + "." + v[:60], "pypi" + "-AgE" + v[:80], "ops" + "_eyJ" + v[:120],
+                "whsec" + "_" + v[:32], "shp" + "at_" + h[:32], "AGE-SECRET" + "-KEY-1" + "QPZRY9X8GF2TVDW0" * 3 + "QPZRY9X8GF",
+                "ASI" + "AABCD1234EFGH5678", "xapp" + "-1-A1-" + v[:40]]
+
+    def test_bare_vendor_tokens_are_caught(self):
+        for token in self.tokens():
+            for line in ("- 备忘 " + token, "令牌" + token, "`" + token + "`"):
+                with self.subTest(line=line[:24]):
+                    self.assertTrue(mu.scan_text(line, [], set()))
+
+    def test_older_tokens_right_after_chinese_text_are_caught(self):
+        for token in ("gh" + "p_" + self.V[:36], "hf" + "_" + self.V[:34], "AK" + "IAABCD1234EFGH5678", "sk" + "-ant-api03-" + self.V[:40]):
+            self.assertTrue(mu.scan_text("令牌" + token, [], set()), token[:8])
+
+    def test_webhooks_cookies_and_curl_users_are_caught(self):
+        for line in ("https://hooks.slack" + ".com/services/T00000000/B00000000/" + self.V[:24],
+                     "https://discord" + ".com/api/webhooks/123456789012345678/" + self.V[:68],
+                     "Cookie: theme=dark; sessionid=" + self.V[:32], "set-cookie: sid=" + self.V[:32] + "; Path=/",
+                     "curl -u leo:" + self.V[:12] + " https://nas.example", "curl -s --user 'leo:" + self.V[:12] + "' https://nas.example"):
+            self.assertTrue(mu.scan_text(line, [], set()), line[:40])
+
+    def test_text_that_only_looks_like_the_new_formats_passes(self):
+        for line in ("令牌以 cfut_ 开头，存在 bw", "`gsk_…` 是 Groq 的 key", "xai-grok-4-fast-reasoning", "Cookie: theme=dark; lang=zh",
+                     "document.cookie = name + value", "登录后 cookie: 会过期，重新登录即可", "Set-Cookie: sid=<redacted>; Path=/",
+                     "curl -u leo:$PASS https://nas.example", "curl -u leo https://nas.example", "docker run -u 1000:1000000 img",
+                     "https://discord.com/api/webhooks/<id>/<token>", "https://hooks.slack.com/services/…", "pypi-AgE 开头",
+                     "https://example.com/r8_notes_about_the_replicate_models_we_use"):
+            self.assertEqual(mu.scan_text(line, [], set()), [], line)
+
     def test_credentials_in_common_shapes_are_flagged(self):
         for line in ("DB_PASSWORD=hunter2hunter2", '{"password": "hunter2hunter2"}', "https://leo:hunter2hunter@git.example.com/x",
                      "Authorization: Bearer abcdefgh12345678", "sshpass -p hunter2hunter ssh nas", "password: 12345678", "密码：66668888", "mysql -uroot -phunter2hunter"):
