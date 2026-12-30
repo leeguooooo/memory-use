@@ -1010,7 +1010,7 @@ def reminders_use(*args: str, stdin: str = "") -> dict | None:
 
 
 def local_due(s: str) -> str:
-    """reminders-use gives a day, or a moment in UTC."""
+    """reminders-use gives a day, or a moment with its zone."""
     return s if len(s) <= 10 else f"{dt.datetime.fromisoformat(s.replace('Z', '+00:00')).astimezone():%Y-%m-%d %H:%M}"
 
 
