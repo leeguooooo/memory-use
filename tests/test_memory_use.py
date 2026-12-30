@@ -874,7 +874,7 @@ class RemindBridgeTest(MemoryUseTest):
         self.assertEqual((d / "ru.args").read_text().split("\n")[:-1], ["add", "续费", "--due", "2026-10-01T09:00", "--notes", "-", "--json"])
         self.assertEqual((d / "ru.stdin").read_text(), "机柜 3")
         self.assertFalse(self.log.exists())
-        self.assertIn("added to Reminders (reminders-use) due 2026-10-01 09:00", out)
+        self.assertIn('added to the Reminders list "reminders-use" due 2026-10-01 09:00', out)
 
     def test_applescript_stays_for_no_access_and_for_a_list_not_opened(self):
         refused = {"ok": False, "error": {"code": "list_not_owned", "message": "x"}}
@@ -898,6 +898,9 @@ class RemindBridgeTest(MemoryUseTest):
         local = mu.dt.datetime(2026, 10, 1, 9, tzinfo=mu.dt.timezone.utc).astimezone()
         self.assertEqual([l[:16].strip() for l in out.splitlines()[:3]], ["2026-09-30", f"{local:%Y-%m-%d %H:%M}", "—"])
         self.assertIn("3 open reminder(s)", out)
+        self.assertIn("Other lists are not shown", out)
+        _, out = self.run_cmd("remind", "ls", "--list", "家里")
+        self.assertNotIn("Other lists", out)
 
     def test_add_builds_locale_independent_date_and_escapes_title(self):
         rc, out = self.run_cmd("remind", "add", '续费 "NAS" 证书', "--due", "2026-10-01 18:30", "--list", "家里")

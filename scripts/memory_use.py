@@ -1019,7 +1019,9 @@ def cmd_remind(a) -> int:
         rows = sorted(((r["title"], local_due(r.get("due") or "")) for r in got.get("reminders", [])), key=lambda r: (not r[1], r[1]))
         for title, due in rows:
             print(f"{due or '—':16}  {title}")
-        print(f"\n{len(rows)} open reminder(s)" + (f" in {a.list}" if a.list else " in the lists reminders-use may use; --list NAME shows another"))
+        print(f"\n{len(rows)} open reminder(s)" + (f" in {a.list}" if a.list else ""))
+        if not a.list:
+            print("Other lists are not shown: only those reminders-use may use. See another one with --list NAME.")
         return 0
     if a.action == "ls":
         rows = [(l.split("\t") + [""])[:2] for l in osa(REMIND_LS.replace("LIST", osa_list(a.list))).splitlines() if l.strip()]
@@ -1048,12 +1050,12 @@ def cmd_remind(a) -> int:
         script += ["  set due date of r to d", "  set remind me date of r to d"]
     script += ["  return id of r", "end tell"]
     osa("\n".join(script))
-    return added(title, a.list or "default list", due)
+    return added(title, a.list or "default", due)
 
 
 def added(title: str, where: str, due: dt.datetime | None) -> int:
     when = f" due {due:%Y-%m-%d %H:%M}" if due else ""
-    print(f"added to Reminders ({where}){when}. Optional pointer for the note:")
+    print(f"added to the Reminders list \"{where}\"{when}. Optional pointer for the note:")
     print(f"  ⏰ 提醒事项：{title}" + (f"（{due:%Y-%m-%d}）" if due else ""))
     return 0
 
