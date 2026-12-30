@@ -4,6 +4,10 @@
 
 ## 未发布
 
+- 搜索和召回能直接用整句提问。中文和日文没有空格，以前整句当成一个词去找，什么也找不到；现在笔记里没有的词会拆成已知的名字、两个字一组和单词。用编的 36 个中、英、日、西语问题测，对的笔记每次都在前三条，以前是 12 个。笔记里有的词，搜法和以前一样。
+- 给别的程序用：`search --json` 返回路径、标题、小节、行号、分数、日期、状态和匹配的行。`notes --json` 列出每篇笔记的链接、反向链接、术语表里的名字、状态和 key，`glossary --json` 列出术语和对应的文章。
+- `note` 可以加 `--source`、`--date`、`--until`、`--key`。同一个 key 再存一次就更新那篇，你把它挪到别处也认得；你改过或归档了的不会动。返回里有提交号和 `outcome`：created、updated、unchanged 或 kept。`forget --key` 去掉这样的笔记，git 历史里还有原文。
+- 笔记可以写明有效到哪天：在开头那行加 `· 有效至：2027-01-03` 或 `· Until: 2027-01-03`。过了那天就排在仍然有效的后面，并带提醒，`lint` 也会列出来。
 - 装了 reminders-use 并且给过「提醒事项」权限时，`remind add` 和 `remind ls` 走它，不用再给自动化权限。这时新提醒记进它自己的列表，`ls` 显示它能用的列表。它不能用的列表，或者没装它，照旧走 AppleScript。
 - 密钥检查新增约 30 种格式，单独写在笔记里、前面没有 `KEY=` 也能认出：新版 Cloudflare 令牌、Docker、xAI、Groq、Supabase、DigitalOcean、SendGrid、Linear、Notion、Sentry、Google OAuth、1Password 服务账号等，还有 Slack 和 Discord 的 webhook 地址、会话 Cookie、`curl -u 用户:密码`。紧跟在中文后面的令牌（`令牌ghp_…`）现在也能认出，原来支持的格式同样适用。
 - 新增可选组件 `voice`：`memory-use voice setup` 建独立 venv（sherpa-onnx，连模型约 300 MB），核心仍只用标准库。`voice process <音频>` 分出谁在什么时候说话，用本机声纹库认人（认不出的记作 `未知说话人#N`，之后用 `voice label` 起名），用 SenseVoice 转写中文，再让 Claude 整理标题、摘要、人物、任务和决定；之后的录音提到以前的任务时会更新它的状态。声纹只存在 `~/.local/share/memory-use/voice/voices.db`，不进 git，也不发给模型。目前只用合成语音测过。

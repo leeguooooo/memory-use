@@ -204,7 +204,11 @@ def chunks(root: Path, include_archive: bool = False) -> list[dict]:
         trail: list[str] = []
         cur = {"file": rel, "line": 1, "path": "", "heading": "", "lines": []}
         fence = None
-        for i, line in enumerate(p.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+        content = p.read_text(encoding="utf-8", errors="ignore")
+        first = len(out)
+        for i, line in enumerate(content.splitlines(), 1):
+            if KEY_MARK.match(line):
+                continue    # the tool's own mark, not something the note says
             marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
             if marker:
                 token, tail = marker.groups()
@@ -224,6 +228,9 @@ def chunks(root: Path, include_archive: bool = False) -> list[dict]:
             else:
                 cur["lines"].append((i, line))
         out.append(cur)
+        if expired(content):
+            for c in out[first:]:
+                c["expired"] = True
     for c in out:
         c["text"] = "\n".join(l for _, l in c["lines"])
     return out
@@ -232,9 +239,9 @@ def chunks(root: Path, include_archive: bool = False) -> list[dict]:
 SEE_ARTICLE = re.compile(r"(?:见|see)\s*`?([\w./-]+\.md)", re.I)
 
 
-def glossary_pointers(root: Path) -> dict[str, list[str]]:
-    """alias → the articles its concept's description points at (`… — 家里的台式机，见 machines/leo-desktop.md`)."""
-    out: dict[str, list[str]] = {}
+def glossary_entries(root: Path) -> list[dict]:
+    """Every concept as written: {names, see}, where `see` are the existing articles its description points at."""
+    out = []
     f = root / "glossary.md"
     for line in f.read_text(encoding="utf-8").splitlines() if f.exists() else []:
         if not line.startswith("- "):
@@ -244,10 +251,22 @@ def glossary_pointers(root: Path) -> dict[str, list[str]]:
         for target in SEE_ARTICLE.findall(desc):
             path = (root / target).resolve()
             if path.is_file() and root.resolve() in path.parents:
-                files.append(path.relative_to(root.resolve()).as_posix())
-        for alias in names.split(" / "):
-            if files and alias.strip():
-                out.setdefault(search_text(alias.strip().strip("`")), []).extend(files)
+                relative = path.relative_to(root.resolve()).as_posix()
+                if relative not in files:
+                    files.append(relative)
+        names = [n.strip().strip("`") for n in names.split(" / ") if n.strip()]
+        if names:
+            out.append({"names": names, "see": files})
+    return out
+
+
+def glossary_pointers(root: Path) -> dict[str, list[str]]:
+    """alias → the articles its concept's description points at (`… — 家里的台式机，见 machines/leo-desktop.md`)."""
+    out: dict[str, list[str]] = {}
+    for entry in glossary_entries(root):
+        for name in entry["names"]:
+            if entry["see"]:
+                out.setdefault(search_text(name), []).extend(entry["see"])
     return out
 
 
@@ -335,11 +354,70 @@ def symptom_matches(terms: list[str], condition: str, glossary: list[list[str]])
     return True
 
 
-def rank(root: Path, terms: list[str], include_archive: bool = False, top: int | None = 8) -> list[tuple[float, dict, list[tuple[int, str]]]]:
+# Words that carry a question, not its subject. CJK is compared in pairs of characters.
+FILLER = frozenset(
+    "the a an is was were are did do does of to for on in at by with what who whom whose why how when where which that this it "
+    "its and or be been we i my me our you your now long much many "
+    "el la los las lo de del en por para qué quién cómo cuándo dónde cuál que con se un una es son era fue está mi su y o "
+    "什么 怎么 为什 么样 多少 哪天 哪个 哪里 哪种 时候 是什 了什 么时 后来 最后 那个 这个 我们 你们 他们 是多 是谁 在哪 该找 的事 还是 有没 没有 可以 "
+    "から まで です ます した して った ってい いる ある こと もの どこ いつ なに なぜ どれ れく くら らい".split())
+CJK_RUN = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]+")
+
+
+def sentence_groups(terms: list[str], glossary: list[list[str]], corpus: str) -> list[set[Alias]]:
+    """Alternative-sets for a question written as a sentence. Chinese and Japanese have no spaces, so a term
+    that no note contains is taken apart: known names first, then pairs of characters and single words.
+    A term that the notes do contain stays whole. Pieces found nowhere are left out."""
+    out: list[set[Alias]] = []
+
+    def add(group: set[Alias]) -> None:
+        if group not in out:
+            out.append(group)
+
+    words = [w for t in terms for w in re.split(r"\s+|[，。！？；、…]+", t) if w]
+    for word in join_phrases(words, glossary):
+        word = search_text(word).strip("?!.,;:\"'()「」『』“”‘’¿¡")
+        if not word or word in FILLER:
+            continue
+        if any(word in g for g in glossary) or hits(corpus, {Alias(word, typed=True)}):
+            for group in expand([word], glossary):
+                add(group)
+            continue
+        if not CJK_RUN.search(word):
+            continue
+        rest = word
+        for concept in glossary:
+            named = [a for a in concept if len(a) > 1 and Alias(a).count(rest)]
+            if named:
+                add({Alias(a) for a in concept})
+                rest = rest.replace(max(named, key=len), " ")
+        for run in CJK_RUN.findall(rest):
+            pairs = [run[i:i + 2] for i in range(len(run) - 1)] or [run]
+            for pair in pairs:
+                # Two hiragana are mostly grammar; a name in katakana still counts.
+                if pair not in FILLER and not re.fullmatch(r"[\u3040-\u309f]{2}", pair) and pair in corpus:
+                    add({Alias(pair)})
+        for token in re.findall(r"[a-z0-9][a-z0-9_.-]*", CJK_RUN.sub(" ", rest)):
+            if token not in FILLER and hits(corpus, {Alias(token)}):
+                add({Alias(token)})
+    return out
+
+
+def rank(root: Path, terms: list[str], include_archive: bool = False, top: int | None = 8,
+         sentence: bool = False) -> list[tuple[float, dict, list[tuple[int, str]]]]:
+    """Notes for these terms, best first. With `sentence`, terms that find nothing as they stand are read as a question."""
     glossary = load_glossary(root)
     groups = expand(terms, glossary)
     if not groups:
         return []
+    cs = chunks(root, include_archive)
+    if sentence:
+        corpus = search_text("\n".join(c["file"] + "\n" + c["heading"] + "\n" + c["text"]
+                                       for c in cs if c["file"] != "glossary.md"))
+        if any(not hits(corpus, g) for g in groups):
+            groups = sentence_groups(terms, glossary, corpus)
+            if not groups:
+                return []
     pointers = glossary_pointers(root)
     pointed_groups = [{f for a in g for f in pointers.get(a.text, ())} for g in groups]
     pointed = set().union(*pointed_groups)
@@ -347,7 +425,6 @@ def rank(root: Path, terms: list[str], include_archive: bool = False, top: int |
     for route in trouble_routes(root):
         if symptom_matches(terms, route["condition"], glossary):
             symptoms.setdefault(route["target"], route)
-    cs = chunks(root, include_archive)
     # A pointer names an article, not every section in it. Give its opening chunk
     # the trigger even when the author used different words in the article itself.
     openings = {}
@@ -383,6 +460,8 @@ def rank(root: Path, terms: list[str], include_archive: bool = False, top: int |
             score *= 2            # the glossary says "见 this article" for the concept asked about
         if routed:
             score *= 2            # an authored troubleshooting row explicitly names this article
+        if c.get("expired"):
+            score *= 0.1          # true only until a day that has passed: behind everything that still holds
         if c["file"] == "glossary.md":
             score *= 0.2          # the glossary names everything; it should not crowd out the notes
         c["matched"] = matched
@@ -2397,7 +2476,16 @@ def cmd_show(a) -> int:
 
 def cmd_search(a) -> int:
     d = need_repo()
-    res = rank(d, a.terms, a.all, a.limit)
+    res = rank(d, a.terms, a.all, a.limit, sentence=True)
+    if a.json:
+        rows = []
+        for score, c, lines in res:
+            info = note_info((d / c["file"]).read_text(encoding="utf-8", errors="ignore"), c["file"])
+            rows.append({"path": c["file"], "title": info["title"], "heading": c["path"], "line": c["line"],
+                         "score": round(score, 2), **{k: info[k] for k in ("key", "date", "until", "status")},
+                         "text": [{"line": i, "text": l[:300]} for i, l in lines]})
+        print(json.dumps(rows, ensure_ascii=False))
+        return 0
     if not res:
         print("no match — try fewer words, or an alias (see glossary.md)")
         return 1
@@ -2523,7 +2611,7 @@ def evaluate_recall(root: Path, cases: list[tuple[str, str, str, str]], max_char
         if len(wants) > 1:
             # All evidence shares one ranking and one actual budgeted brief.
             files = []
-            ranked = rank(root, query.split(), top=None)
+            ranked = rank(root, query.split(), top=None, sentence=True)
             for _s, c, _l in ranked:
                 if c["file"] not in files and c["file"] not in ("glossary.md", skip):
                     files.append(c["file"])
@@ -2562,7 +2650,7 @@ def evaluate_recall(root: Path, cases: list[tuple[str, str, str, str]], max_char
         files: list[str] = []
         # Rank all chunks, then dedupe files. Twenty chunks from one long note
         # must not turn the second matching file into a false miss.
-        for _s, c, _l in rank(root, query.split(), top=None) if valid else []:
+        for _s, c, _l in rank(root, query.split(), top=None, sentence=True) if valid else []:
             if c["file"] not in files and c["file"] not in ("glossary.md", skip):
                 files.append(c["file"])
         pos = files.index(expected) + 1 if expected in files else 0
@@ -2571,7 +2659,7 @@ def evaluate_recall(root: Path, cases: list[tuple[str, str, str, str]], max_char
         elif not pos:
             status = "not-retrieved"
         else:
-            selected = brief_matches(rank(root, query.split(), top=48))
+            selected = brief_matches(rank(root, query.split(), top=48, sentence=True))
             if expected not in {c["file"] for _, c, _ in selected}:
                 status = "filtered"
             else:
@@ -2746,7 +2834,7 @@ def render_brief(d: Path, topic: list[str], max_chars: int = 6000, readme_lines:
     glossary = load_glossary(d)
     wanted = [search_text(t) for t in topic]
     groups = expand(topic, glossary) if topic else []
-    res = brief_matches(rank(d, topic, top=48)) if topic else []
+    res = brief_matches(rank(d, topic, top=48, sentence=True)) if topic else []
     if topic and not res:
         return None
     # A section name or its glossary alias alone asks for the whole section.
@@ -2831,11 +2919,77 @@ REVIEW = re.compile(r"(?:复核|Review)[：:]\s*(?:(\d+)\s*(?:d|天|days?)\b|(�
 STATUS = re.compile(r"(?:状态|Status)[：:]\s*([^·|\n]+)", re.I)
 
 
+UNTIL = re.compile(r"(?:^>\s*|·\s*)(?:有效至|Until|Valid until)[：:]\s*(\d{4}-\d{2}-\d{2})", re.I)
+SOURCE = re.compile(r"^>\s*(?:来源|Source)[：:]\s*(.+)$", re.I)
+# Written by `note --key`: the key finds the note again wherever it was moved, the sum tells whether somebody edited it.
+KEY_MARK = re.compile(r"^<!-- memory-use key=(\S+) sum=([0-9a-f]{16}) -->\s*$")
+KEY = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._:/@+]|-(?!-)){0,199}")
+DEPRECATED = re.compile(r"已废弃|deprecated\b|obsolete\b", re.I)
+
+
+def note_head(text: str) -> list[str]:
+    """The lines that may carry metadata. What a source is called is text, never metadata."""
+    return [line for line in text.splitlines()[:8] if not SOURCE.match(line)]
+
+
+def note_until(text: str) -> str | None:
+    """The last day on which the note is true, if it names one."""
+    for line in note_head(text):
+        found = UNTIL.search(line) if line.startswith(">") else None
+        if found:
+            return found[1]
+    return None
+
+
+def expired(text: str) -> bool:
+    until = note_until(text)
+    try:
+        return bool(until) and dt.date.fromisoformat(until) < dt.date.today()
+    except ValueError:
+        return False
+
+
+def key_sum(text: str) -> str:
+    """Checksum of a note without its own mark; line ends and trailing space do not count as an edit."""
+    lines = [line.rstrip() for line in text.splitlines() if not KEY_MARK.match(line)]
+    return hashlib.sha256("\n".join(lines).strip().encode()).hexdigest()[:16]
+
+
+def note_key(text: str) -> tuple[str, bool] | None:
+    """(key, still as the tool wrote it) of a note saved with a key."""
+    for line in text.splitlines():
+        found = KEY_MARK.match(line)
+        if found:
+            return found[1], found[2] == key_sum(text)
+    return None
+
+
+def note_info(text: str, file: str) -> dict:
+    """What a note says about itself. status: superseded, expired, conflict, stale or current."""
+    lines = text.splitlines()
+    head = "\n".join(note_head(text))
+    updated, status = UPDATED.search(head), STATUS.search(head)
+    key = note_key(text)
+    if file.startswith("archive/") or (status and DEPRECATED.match(status[1])):
+        state = "superseded"
+    elif expired(text):
+        state = "expired"
+    elif conflict_warning(text):
+        state = "conflict"
+    else:
+        state = "stale" if review_warning(text) else "current"
+    return {"path": file, "title": next((l[2:].strip() for l in lines if l.startswith("# ")), Path(file).stem),
+            "key": key[0] if key else None, "date": updated[1] if updated else None, "until": note_until(text),
+            "status": state, "source": next((m[1].strip() for m in map(SOURCE.match, lines[:8]) if m), None)}
+
+
 def review_warning(text: str) -> str | None:
     """Use the note's explicit update/review metadata, never its access frequency."""
-    head = "\n".join(text.splitlines()[:8])
+    head = "\n".join(note_head(text))
+    if expired(text):
+        return f"was true until {note_until(text)} — do not use it as a current fact"
     status = STATUS.search(head)
-    if status and re.match(r"已废弃|deprecated\b|obsolete\b", status[1], re.I):
+    if status and DEPRECATED.match(status[1]):
         return "marked deprecated — verify a current replacement before using"
     updated = UPDATED.search(head)
     if not updated:
@@ -3186,33 +3340,194 @@ def read_note(path: str) -> str:
     return target.read_text(encoding="utf-8")
 
 
-def note_local(title: str, body: str) -> dict:
+def one_line(value: str, what: str, limit: int) -> str:
+    value = value.strip()
+    if not value or len(value) > limit or len(value.splitlines()) != 1:
+        raise ValueError(f"expected a single-line {what} of at most {limit} characters")
+    return value
+
+
+def iso_day(value: str, what: str) -> str:
+    try:
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            return dt.date.fromisoformat(value).isoformat()
+    except ValueError:
+        pass
+    raise ValueError(f"expected {what} as YYYY-MM-DD")
+
+
+def valid_key(key: str) -> str:
+    if not KEY.fullmatch(key):
+        raise ValueError("expected a key of letters, digits and . _ : / @ + -, at most 200 characters")
+    return key
+
+
+def keyed_note(root: Path, key: str) -> tuple[Path, str, bool] | None:
+    """(file, text, untouched) of the note saved with this key, wherever the user filed it."""
+    found = []
+    for path in md_files(root, include_archive=True):
+        if path.is_symlink():
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        mark = note_key(text)
+        if mark and mark[0] == key:
+            found.append((path, text, mark[1]))
+    if len(found) > 1:
+        raise ValueError("more than one note has this key: " + ", ".join(p.relative_to(root).as_posix() for p, _, _ in found[:3]))
+    return found[0] if found else None
+
+
+def commit_note(root: Path, relative: str, message: str) -> bool:
     import contextlib
     import io
-    if not title.strip() or len(title) > 160 or len(title.splitlines()) != 1:
-        raise ValueError("expected a single-line title")
+    args = argparse.Namespace(paths=[relative], message=message, trailer=None, no_push=True)
+    with contextlib.redirect_stdout(io.StringIO()):
+        return _save_locked(args, root) == 0
+
+
+def note_result(root: Path, relative: str, outcome: str) -> dict:
+    """commit: the last one that touched the note. committed: nothing of it is still uncommitted."""
+    commit = git("log", "-1", "--format=%H", "--", relative, cwd=root, check=False).stdout.strip()
+    dirty = git("status", "--porcelain", "--", relative, cwd=root, check=False).stdout.strip()
+    return {"path": relative, "committed": bool(commit) and not dirty, "outcome": outcome, "commit": commit or None}
+
+
+def note_local(title: str, body: str, source: str | None = None, date: str | None = None,
+               until: str | None = None, key: str | None = None) -> dict:
+    """Save a note in the inbox and commit it locally. With a key, saving again updates that note where it is now.
+    outcome: created, updated, unchanged, or kept (somebody edited or archived it, so it was left alone)."""
+    title = one_line(title, "title", 160)
     if not body.strip() or len(body) > 64000:
         raise ValueError("expected a non-empty body of at most 64000 characters")
+    if any(KEY_MARK.match(line) for line in body.splitlines()):
+        raise ValueError("the body contains a memory-use key line")
+    source = one_line(source, "source", 300) if source is not None else None
+    until = iso_day(until, "--until") if until is not None else None
+    date = iso_day(date, "--date") if date is not None else None
+    key = valid_key(key) if key is not None else None
+
+    def render(day: str) -> str:
+        meta = f"> 更新：{day}" + (f" · 有效至：{until}" if until else "") + (f"\n> 来源：{source}" if source else "")
+        text = f"# {title}\n\n{meta}\n\n{body.strip()}\n"
+        return text + f"\n<!-- memory-use key={key} sum={key_sum(text)} -->\n" if key else text
+
     d = need_repo().resolve()
-    text = f"# {title.strip()}\n\n> 更新：{dt.date.today().isoformat()}\n\n{body.strip()}\n"
+    text = render(date or dt.date.today().isoformat())
     if "memory-use: allow" in text or scan_text(text, load_known_secrets(), load_known_hashes()):
         raise ValueError("possible secret in note")
     with repository_operation_lock(d):
         if repository_operation_in_progress(d):
             raise ValueError("repository operation in progress")
-        inbox = d / "inbox"
-        if inbox.is_symlink():
-            raise ValueError("unsafe inbox")
-        inbox.mkdir(mode=0o700, exist_ok=True)
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=inbox,
-                                         prefix="note-", suffix=".md", delete=False) as f:
-            f.write(text)
-        relative = Path(f.name).relative_to(d).as_posix()
-        args = argparse.Namespace(paths=[relative], message="notes: add inbox entry", trailer=None, no_push=True)
-        with contextlib.redirect_stdout(io.StringIO()):
-            if _save_locked(args, d):
+        old = keyed_note(d, key) if key else None
+        if old:
+            path, before, untouched = old
+            relative = path.relative_to(d).as_posix()
+            if not untouched or relative.startswith("archive/"):
+                return note_result(d, relative, "kept")
+            day = UPDATED.search("\n".join(note_head(before)))
+            # Saving the same again on another day is not news, unless the caller says when it was checked.
+            same = before.strip() == (render(day[1]) if day and not date else text).strip()
+            outcome = "unchanged" if same else "updated"
+            if not same:
+                atomic_write_text(path, text)
+        else:
+            inbox = d / "inbox"
+            if inbox.is_symlink():
+                raise ValueError("unsafe inbox")
+            inbox.mkdir(mode=0o700, exist_ok=True)
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=inbox,
+                                             prefix="note-", suffix=".md", delete=False) as f:
+                f.write(text)
+            relative, outcome = Path(f.name).relative_to(d).as_posix(), "created"
+        result = note_result(d, relative, outcome)
+        if not result["committed"]:
+            if not commit_note(d, relative, "notes: update inbox entry" if old else "notes: add inbox entry"):
                 raise ValueError(f"note retained at {relative}, local commit failed")
-    return {"path": relative, "committed": True}
+            result = note_result(d, relative, outcome)
+    return result
+
+
+def forget_local(key: str, force: bool = False) -> dict:
+    """Remove a note that was saved with this key, and commit that locally. Git history keeps the old text.
+    outcome: removed, missing, or kept (somebody edited it; `force` removes it all the same)."""
+    valid_key(key)
+    d = need_repo().resolve()
+    with repository_operation_lock(d):
+        if repository_operation_in_progress(d):
+            raise ValueError("repository operation in progress")
+        found = keyed_note(d, key)
+        if not found:
+            return {"path": None, "committed": False, "outcome": "missing", "commit": None}
+        path, _, untouched = found
+        relative = path.relative_to(d).as_posix()
+        if not untouched and not force:
+            return note_result(d, relative, "kept")
+        # What somebody wrote but never committed must be in the history before it goes.
+        if not note_result(d, relative, "kept")["committed"] and not commit_note(d, relative, "notes: keep edits before removing a note"):
+            raise ValueError(f"{relative} has edits that could not be committed; nothing was removed")
+        path.unlink()
+        if not commit_note(d, relative, "notes: remove a note"):
+            raise ValueError(f"{relative} was removed, local commit failed")
+        return note_result(d, relative, "removed")
+
+
+def list_notes(root: Path, include_archive: bool = False) -> list[dict]:
+    """Every note with what it says about itself, what it links to, what links to it, and its glossary names."""
+    root = root.resolve()
+    notes: dict[str, dict] = {}
+    for path in md_files(root, include_archive):
+        file = path.relative_to(root).as_posix()
+        if path.is_symlink() or file in ("evals.md", "glossary.md"):
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        links = []
+        for target in markdown_link_targets(text):
+            try:
+                url = urlsplit(target)
+            except ValueError:
+                continue
+            if url.scheme or url.netloc or not url.path:
+                continue
+            linked = (path.parent / unquote(url.path)).resolve()
+            if linked.suffix == ".md" and linked.is_file() and root in linked.parents:
+                relative = linked.relative_to(root).as_posix()
+                if relative != file and relative not in links:
+                    links.append(relative)
+        notes[file] = {**note_info(text, file), "links": links, "backlinks": [], "aliases": []}
+    for file, note in notes.items():
+        for target in note["links"]:
+            if target in notes:
+                notes[target]["backlinks"].append(file)
+    for entry in glossary_entries(root):
+        for file in entry["see"]:
+            if file in notes:
+                notes[file]["aliases"] += [n for n in entry["names"] if n not in notes[file]["aliases"]]
+    return list(notes.values())
+
+
+def cmd_notes(a) -> int:
+    notes = list_notes(need_repo(), a.all)
+    if a.json:
+        print(json.dumps(notes, ensure_ascii=False))
+    else:
+        for n in notes:
+            print(f"{n['path']}  ‹{n['title']}›  {n['date'] or '-'}  {n['status']}" + (f" (until {n['until']})" if n["until"] else ""))
+    return 0
+
+
+def cmd_glossary(a) -> int:
+    entries = glossary_entries(need_repo())
+    if a.json:
+        print(json.dumps(entries, ensure_ascii=False))
+    else:
+        for e in entries:
+            print(" / ".join(e["names"]) + (f"  → {', '.join(e['see'])}" if e["see"] else ""))
+    return 0
+
+
+def cmd_forget(a) -> int:
+    print(json.dumps(forget_local(a.key, a.force), ensure_ascii=False))
+    return 0
 
 
 def cmd_recall(a) -> int:
@@ -3222,7 +3537,7 @@ def cmd_recall(a) -> int:
 
 
 def cmd_note(a) -> int:
-    print(json.dumps(note_local(a.title, a.body)))
+    print(json.dumps(note_local(a.title, a.body, a.source, a.date, a.until, a.key), ensure_ascii=False))
     return 0
 
 
@@ -3423,8 +3738,13 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(fn=cmd_init)
     s = sub.add_parser("recall", help="find matching notes")
     s.add_argument("query"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_recall)
-    s = sub.add_parser("note", help="commit one new inbox note locally")
-    s.add_argument("--title", required=True); s.add_argument("--body", required=True); s.set_defaults(fn=cmd_note)
+    s = sub.add_parser("note", help="commit one inbox note locally; with --key, saving again updates it")
+    s.add_argument("--title", required=True); s.add_argument("--body", required=True)
+    s.add_argument("--source", help="where it comes from, one line")
+    s.add_argument("--date", help="YYYY-MM-DD on which it was checked (default: today)")
+    s.add_argument("--until", help="YYYY-MM-DD, the last day on which it is true")
+    s.add_argument("--key", help="your name for this matter; the note keeps it when the user files it elsewhere")
+    s.set_defaults(fn=cmd_note)
     sub.add_parser("mcp", help="serve explicit note tools on stdio").set_defaults(fn=cmd_mcp)
     s = sub.add_parser("import", help="write recordings into notes, one file per day, from every source: "
                                       "WeType (微信输入法 AI 录音笔) recaps and voice recordings")
@@ -3475,8 +3795,17 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(fn=cmd_upgrade)
     sub.add_parser("ls", help="list sections with open todo counts").set_defaults(fn=cmd_ls)
     s = sub.add_parser("show", help="print a section README or a file"); s.add_argument("target"); s.set_defaults(fn=cmd_show)
+    s = sub.add_parser("notes", help="every note: date, status, links, backlinks, glossary names")
+    s.add_argument("--all", action="store_true", help="include archive/"); s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_notes)
+    s = sub.add_parser("glossary", help="the concepts in glossary.md, with the articles they point at")
+    s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_glossary)
+    s = sub.add_parser("forget", help="remove a note that was saved with note --key; git history keeps the old text")
+    s.add_argument("--key", required=True); s.add_argument("--force", action="store_true", help="also when somebody edited it")
+    s.set_defaults(fn=cmd_forget)
     s = sub.add_parser("search", help="ranked section search; glossary aliases expand each term")
     s.add_argument("terms", nargs="+"); s.add_argument("--limit", type=int, default=8); s.add_argument("--all", action="store_true", help="include archive/")
+    s.add_argument("--json", action="store_true", help="matches as JSON; [] when there are none")
     s.set_defaults(fn=cmd_search)
     s = sub.add_parser("brief", help="compact context pack for a topic (section summaries, best matches, todos, recent changes)")
     s.add_argument("topic", nargs="*"); s.add_argument("--max", type=int, default=6000, help="max characters (default 6000 ≈ 2k tokens)")
@@ -3517,10 +3846,10 @@ def main(argv: list[str] | None = None) -> int:
         if not a.repo:
             p.error("init --yes requires --repo")
         os.environ.update(GIT_TERMINAL_PROMPT="0", GH_PROMPT_DISABLED="1")
-    if a.cmd not in ("upgrade", "autosync", "hook", "mcp", "recall", "note"):
+    if a.cmd not in ("upgrade", "autosync", "hook", "mcp", "recall", "note", "forget") and not getattr(a, "json", False):
         update_notice()
     a.cmd = cmd
-    if a.fn in (cmd_note, cmd_recall):
+    if a.fn in (cmd_note, cmd_recall, cmd_forget):
         try:
             return a.fn(a)
         except (OSError, ValueError) as exc:

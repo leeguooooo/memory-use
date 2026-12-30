@@ -42,6 +42,20 @@ For a focused topic, `brief` keeps at most two chunks per note, drops weak match
 
 A glossary entry such as `- broken exit / gateway-recovery — see vpn/route.md` recalls that article even when its text uses different words; results mark the entry with `[glossary link]`. `search`, `brief`, and `show` warn when a note's update date exceeds its review interval (default 120 days; `Review: 30d` overrides it, `Review: never` disables age warnings), or its status is deprecated. Reading a note does not refresh its date.
 
+A fact that ends says so in the header line: `> Updated: 2026-12-30 · Until: 2027-01-03`. It counts through that day. Afterwards it ranks behind everything that still holds and carries a warning.
+
+### For other programs
+
+| Command | Returns |
+| --- | --- |
+| `search <words or a question> --json` | `[{path, title, heading, line, score, key, date, until, status, text: [{line, text}]}]`, `[]` when nothing matches |
+| `notes --json [--all]` | `[{path, title, key, date, until, status, source, links, backlinks, aliases}]` |
+| `glossary --json` | `[{names, see}]` |
+| `note --title … --body … [--source …] [--date …] [--until …] [--key …]` | `{path, committed, outcome, commit}`, outcome `created`, `updated`, `unchanged` or `kept` |
+| `forget --key … [--force]` | the same, outcome `removed`, `missing` or `kept` |
+
+`status` is `current`, `stale` (review is overdue), `conflict` (declared in the note), `expired` or `superseded` (deprecated or in `archive/`). `note` and `forget` exit with 0 for every outcome, so read it: `kept` means that somebody edited or archived the note and nothing was changed. Both commit locally; autosync or `sync` pushes. The key stands in a comment at the end of the note and moves with it. Refer to a note by its key where it has one, because a path changes when the note is filed elsewhere.
+
 Search and recall hooks compare Unicode compatibility forms consistently: `ＷＡＲＰ` matches `WARP`, and composed/decomposed accents match. Notes, displayed excerpts, and file paths keep their original text. This is text normalization, not semantic search.
 
 Under a tight `brief` budget, long entries become marked excerpts so later relevant sources can still fit; source paths and review warnings stay attached. Background summaries use the remaining space. Concurrent hooks serialize local state updates; unreadable state is preserved and reported by `doctor`. See the [fault experiments and limits](deep-experiments.md).
