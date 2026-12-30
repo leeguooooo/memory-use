@@ -4,6 +4,7 @@
 
 ## Unreleased
 
+- Fast recall: new installations give the hook 10 s in the hosts instead of 1. On a very busy computer starting a process alone can take that long, and Claude Code then refuses the command. An upgrade leaves your timeout as it is and tells you if it is short.
 - Search and recall answer whole questions. Chinese and Japanese have no spaces, so a sentence used to be looked up as one word and found nothing; now a term that no note contains is taken apart into known names, pairs of characters and words. In a made-up set of 36 questions in Chinese, English, Japanese and Spanish the right note is among the first three every time, before it was 12. A term that the notes contain is searched as before.
 - For other programs: `search --json` returns path, title, heading, line, score, date, status and the matching lines. `notes --json` lists every note with links, backlinks, glossary names, status and key, `glossary --json` the concepts with their articles.
 - `note` takes `--source`, `--date`, `--until` and `--key`. Saving again with the same key updates that note, also after you filed it elsewhere. A note that you edited or archived is left alone. The answer has the commit and an `outcome`: created, updated, unchanged or kept. `forget --key` removes such a note; git history keeps the old text.
