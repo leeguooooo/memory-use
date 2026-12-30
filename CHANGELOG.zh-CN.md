@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- 装了 reminders-use 并且给过「提醒事项」权限时，`remind add` 和 `remind ls` 走它，不用再给自动化权限。这时新提醒记进它自己的列表，`ls` 显示它能用的列表。它不能用的列表，或者没装它，照旧走 AppleScript。
 - 密钥检查新增约 30 种格式，单独写在笔记里、前面没有 `KEY=` 也能认出：新版 Cloudflare 令牌、Docker、xAI、Groq、Supabase、DigitalOcean、SendGrid、Linear、Notion、Sentry、Google OAuth、1Password 服务账号等，还有 Slack 和 Discord 的 webhook 地址、会话 Cookie、`curl -u 用户:密码`。紧跟在中文后面的令牌（`令牌ghp_…`）现在也能认出，原来支持的格式同样适用。
 - 新增可选组件 `voice`：`memory-use voice setup` 建独立 venv（sherpa-onnx，连模型约 300 MB），核心仍只用标准库。`voice process <音频>` 分出谁在什么时候说话，用本机声纹库认人（认不出的记作 `未知说话人#N`，之后用 `voice label` 起名），用 SenseVoice 转写中文，再让 Claude 整理标题、摘要、人物、任务和决定；之后的录音提到以前的任务时会更新它的状态。声纹只存在 `~/.local/share/memory-use/voice/voices.db`，不进 git，也不发给模型。目前只用合成语音测过。
 - 每日笔记合并所有来源：同一天的微信输入法纪要和录音放在同一个 `recordings/<年>/<日期>.md`，按时间排序，最后列出到这天结束还没完成的任务。`import` 不再需要 `wetype` 参数；只有微信输入法纪要的日期，生成结果和以前一样。

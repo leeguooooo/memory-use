@@ -113,7 +113,7 @@ Backend: `secret backend 1password|bitwarden` (saved in config; `MEMORY_USE_SECR
 
 ## Dates, reminders, birthdays
 
-The repo cannot notify anyone. Anything that must fire on a date → `remind add "<title>" --due YYYY-MM-DD[ HH:MM]` (Apple Reminders, one-way; keep the todo line and append the printed `⏰` pointer). Birthdays → the person's card in Contacts, never this repo. `remind` refuses text the secret scan flags; the first run asks macOS for Automation permission (error -1743 → System Settings → Privacy & Security → Automation).
+The repo cannot notify anyone. Anything that must fire on a date → `remind add "<title>" --due YYYY-MM-DD[ HH:MM]` (Apple Reminders, one-way; keep the todo line and append the printed `⏰` pointer). With [reminders-use](https://github.com/leeguooooo/reminders-use) installed and allowed, it goes through that, into its own list; a list you name that it may not use, and every other case, goes through AppleScript. Birthdays → the person's card in Contacts, never this repo. `remind` refuses text the secret scan flags; without reminders-use the first run asks macOS for Automation permission (error -1743 → System Settings → Privacy & Security → Automation).
 
 ## Local agent memory vs this repo
 

@@ -847,12 +847,60 @@ class RemindBridgeTest(MemoryUseTest):
         self.log = Path(self.tmp.name) / "osa.log"
         os.environ["MEMORY_USE_OSASCRIPT"] = str(b)
         os.environ["OSA_LOG"] = str(self.log)
+        os.environ["MEMORY_USE_REMINDERS_USE"] = ""  # never the real one of this Mac
         mu.KNOWN_HASHES = Path(self.tmp.name) / "hashes"
 
     def tearDown(self):
         os.environ.pop("MEMORY_USE_OSASCRIPT", None)
         os.environ.pop("OSA_LOG", None)
+        os.environ.pop("MEMORY_USE_REMINDERS_USE", None)
         super().tearDown()
+
+    def reminders_use(self, access="granted", answer=None):
+        # fake reminders-use: records what it is asked, answers like the real one
+        d = Path(self.tmp.name)
+        (d / "status.json").write_text(json.dumps({"ok": True, "status": {"access": access, "lists": [], "version": "0.2.0"}}))
+        (d / "answer.json").write_text(json.dumps(answer or {"ok": True, "results": [{"outcome": "added", "reminder": {"list": "reminders-use"}}]}))
+        b = d / "fake-reminders-use"
+        b.write_text(f'#!/bin/sh\nif [ "$1" = status ]; then cat "{d}/status.json"; exit; fi\nprintf "%s\\n" "$@" > "{d}/ru.args"; cat > "{d}/ru.stdin"; cat "{d}/answer.json"\n')
+        b.chmod(0o755)
+        os.environ["MEMORY_USE_REMINDERS_USE"] = str(b)
+        return d
+
+    def test_add_goes_through_reminders_use_when_it_has_access(self):
+        d = self.reminders_use()
+        rc, out = self.run_cmd("remind", "add", "续费", "--due", "2026-10-01", "--note", "机柜 3")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual((d / "ru.args").read_text().split("\n")[:-1], ["add", "续费", "--due", "2026-10-01T09:00", "--notes", "-", "--json"])
+        self.assertEqual((d / "ru.stdin").read_text(), "机柜 3")
+        self.assertFalse(self.log.exists())
+        self.assertIn('added to the Reminders list "reminders-use" due 2026-10-01 09:00', out)
+
+    def test_applescript_stays_for_no_access_and_for_a_list_not_opened(self):
+        refused = {"ok": False, "error": {"code": "list_not_owned", "message": "x"}}
+        for kw in (dict(access="not_asked"), dict(answer=refused)):
+            self.reminders_use(**kw)
+            rc, out = self.run_cmd("remind", "add", "x", "--list", "家里")
+            self.assertEqual(rc, 0, out)
+            self.assertIn('tell list "家里"', self.log.read_text())
+            self.log.unlink()
+
+    def test_another_refusal_is_told_and_nothing_is_written_twice(self):
+        self.reminders_use(answer={"ok": False, "error": {"code": "looks_like_secret", "message": "looks like a secret"}})
+        rc, _ = self.run_cmd("remind", "add", "x")
+        self.assertNotEqual(rc, 0)
+        self.assertFalse(self.log.exists())
+
+    def test_ls_through_reminders_use_shows_local_time(self):
+        self.reminders_use(answer={"ok": True, "reminders": [{"title": "没日期的事"}, {"title": "续费", "due": "2026-10-01T09:00:00Z"}, {"title": "交表", "due": "2026-09-30"}]})
+        rc, out = self.run_cmd("remind", "ls")
+        self.assertEqual(rc, 0, out)
+        local = mu.dt.datetime(2026, 10, 1, 9, tzinfo=mu.dt.timezone.utc).astimezone()
+        self.assertEqual([l[:16].strip() for l in out.splitlines()[:3]], ["2026-09-30", f"{local:%Y-%m-%d %H:%M}", "—"])
+        self.assertIn("3 open reminder(s)", out)
+        self.assertIn("Other lists are not shown", out)
+        _, out = self.run_cmd("remind", "ls", "--list", "家里")
+        self.assertNotIn("Other lists", out)
 
     def test_add_builds_locale_independent_date_and_escapes_title(self):
         rc, out = self.run_cmd("remind", "add", '续费 "NAS" 证书', "--due", "2026-10-01 18:30", "--list", "家里")

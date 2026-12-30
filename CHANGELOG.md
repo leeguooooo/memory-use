@@ -4,6 +4,7 @@
 
 ## Unreleased
 
+- `remind add` and `remind ls` go through reminders-use when it is installed and has access to Reminders, so no Automation permission is needed. New reminders then go into its own list, and `ls` shows the lists it may use. A list it may not use, or no reminders-use: AppleScript as before.
 - The secret check now recognises about 30 more token formats when they stand alone in a note, without `KEY=` in front: new-style Cloudflare tokens, Docker, xAI, Groq, Supabase, DigitalOcean, SendGrid, Linear, Notion, Sentry, Google OAuth, 1Password service accounts and others, plus Slack and Discord webhook URLs, session cookies and `curl -u user:password`. Tokens written straight after Chinese text (`令牌ghp_…`) are caught too, also for the formats it already knew.
 - `USE_NO_AUTOUPDATE=1` silences the once-a-day "new version" line, like `MEMORY_USE_NO_UPDATE_CHECK`. Releases also carry `memory-use.tar.gz` (no version in the name) and one `SHA256SUMS`.
 
