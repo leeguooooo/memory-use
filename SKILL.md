@@ -16,6 +16,7 @@ M=~/.agents/skills/memory-use/scripts/memory_use.py
 python3 $M doctor            # config, checkout, sync state, hook, skill links, autosync
 python3 $M brief vpn warp    # START HERE: context pack — best matching notes + key points, todos, section summaries
 python3 $M search nas backup  # ranked by section; glossary aliases expand terms (nas = synology = ds918 …)
+python3 $M search "备份多久跑一次" --json   # a whole question works too; --json for programs (also: notes --json, glossary --json)
 python3 $M show vpn          # a section README (or: show vpn/todo, show nas/security.md)
 python3 $M ls | todo [vpn] | log
 python3 $M sync              # pull and push local commits; never stash other sessions’ edits
@@ -92,7 +93,8 @@ Write back whenever the work produced something a future session needs: a new se
    # 标题 / Title
    > 更新：2026-09-15 · 状态：在用     (or: > Updated: 2026-09-15 · Status: active)
                                       optional `· 复核：30d` / `· Review: 30d` (lint flags it after 30 days
-                                      instead of 120); `复核：长期` / `Review: never` for facts that don't drift
+                                      instead of 120); `复核：长期` / `Review: never` for facts that don't drift;
+                                      `有效至：2027-01-03` / `Until: 2027-01-03` for facts that end
    **要点**                            (or: **Key points**)
    - 2–4 bullets: the facts and commands someone needs most — include when it applies
      (the symptom or error that should bring this note to mind) and how to verify the fix

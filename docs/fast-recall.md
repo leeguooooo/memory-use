@@ -4,9 +4,10 @@
 
 ## 部署和回滚
 
-安装程序依赖 Python 3.11+、macOS launchd、支持 FTS5 的 SQLite 和本机可信的、长期保留的代码目录。先审查代码及宿主配置。编译可在同架构构建机完成。只有明确同意迁移旧插件和安装钩子时才执行 --apply。
+安装程序依赖 Python 3.11+、macOS launchd、支持 FTS5 的 SQLite 和`install.sh` 建的固定目录（默认 `~/.agents/use-family/memory-use`，可用 `MEMORY_USE_HOME` 或 `USE_FAMILY_DIR` 改）。命令、技能链接和后台服务都指向它，与从哪里运行安装程序无关；git worktree 会被拒绝，因为它随时可能被删。先审查代码及宿主配置。编译可在同架构构建机完成。只有明确同意迁移旧插件和安装钩子时才执行 --apply。
 
 ```sh
+cd ~/.agents/use-family/memory-use
 mkdir -p dist
 clang -O2 -Wall -Wextra -Werror scripts/recall_hook.c -o dist/recall-hook
 python3 scripts/install_fast.py --apply dist/recall-hook
@@ -17,12 +18,23 @@ memory-use fast hint '发布 GitHub Release' --session demo
 
 安装会切换 memory-use 的 CLI 和技能软链接，注册当前用户的 LaunchAgent，把快速钩子追加到 Codex 和 Claude Code 的配置，停用这两个宿主的旧版 memory-use 插件以免重复执行，并开启 use-live 的短提示通道。已有其他插件和钩子保持原样。安装不批准信任。请在 Codex 的 /hooks 中审核 memory-use-recall，重新打开宿主会话。旧版的 Stop 提醒、失败计数和编辑笔记的提示不迁移，原配置可恢复。重装旧版技能或升级工具管理器后应再次检查入口。
 
-安装会打印备份目录，存放原始配置及链接清单。不要共享备份。保留安装目录，回滚后再清理。执行 `python3 scripts/install_fast.py --rollback 备份目录` 可停止服务、恢复旧入口、还原配置；如果宿主在安装后修改了其他设置，仅合并撤销本工具的改动。冲突时会停止，避免覆盖较新的更改。索引仍留在本地。MEMORY_USE_RECALL_OFF=1 可在单个调用进程中禁用自动检索。
+安装会打印备份目录，存放原始配置及链接清单。不要共享备份。执行 `python3 scripts/install_fast.py --rollback 备份目录` 可停止服务、恢复旧入口、还原配置；如果宿主在安装后修改了其他设置，仅合并撤销本工具的改动。冲突时会停止，避免覆盖较新的更改。索引仍留在本地。MEMORY_USE_RECALL_OFF=1 可在单个调用进程中禁用自动检索。
+
+### 换到新版本
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/leeguooooo/memory-use/main/install.sh | sh   # 或在固定目录里 git pull
+python3 ~/.agents/use-family/memory-use/scripts/install_fast.py --upgrade
+```
+
+第一行更新固定目录，并把命令和技能链接指过去；第二行把后台服务也换过去，等新服务答话了才算成功。中途任何一步失败，都会放回原来的文件和链接，再启动旧服务。钩子命令不变，已有的宿主配置原样保留，不用重新审核。`--upgrade` 沿用已装的钩子程序，要换就在后面写上新编译的文件。
+
+每次都会打印备份目录。`--rollback` 最新的那个回到上一个版本，前提是旧代码还在；`--rollback` 最早的那个是卸载，旧代码删了也能用。
 
 ## 触发和预算
 
 - 任务输入、项目首次进入、命令执行前、命令返回后及上下文压缩后分别判断。Codex 的 PostCompact 先记标志，在下一次支持上下文的事件恢复提示。退出码为零的远端失败也会从结果中识别。
-- L0 在内存处理已验证的规则与术语。发版提醒必须从当前笔记中找到 GitHub CI 账单受阻与可行替代路径的共同证据。没有相关笔记时不假定本机有某台构建机。独立的“开始”“继续”不猜测发版意图，后续具体命令仍可触发。
+- L0 在内存处理已验证的规则与术语。程序里不带任何经验：遇到什么该怎么办，只来自笔记里的规则（见下文），没有规则就不出建议。
 - L1 用 SQLite FTS5 召回路径和标题，中文切成相邻双字词。只返回高匹配度的简短索引指针。L2 用有限的同义词概念表异步匹配，不使用向量模型；只在本会话及同项目下一次工具调用有机会返回，45 秒失效，换话题后丢弃。不会因慢检索阻塞用户输入。
 - 每次至多一条，普通不超过 80 UTF-8 字节，重要不超过 200 字节。按字节保守限制，不包含宿主协议本身的包装。相同会话和工作目录中按主题去重，每轮最多四个不同主题，压缩后会重新计数。最多缓存 256 组会话，空闲一小时重置。服务重启也会清空去重状态。
 - 前台 C 客户端只有 10 毫秒 I/O 预算，输入最大 128 KiB。服务缺失、超时或输入超限时无输出放行。进程调度和宿主加载不受这个截止时间约束。遇到系统负载尖峰不能保证绝对耗时上限。

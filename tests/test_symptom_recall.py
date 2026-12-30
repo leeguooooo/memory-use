@@ -45,7 +45,7 @@ class SymptomRecallTest(unittest.TestCase):
         self.assertIn("计划任务", body)
         out = io.StringIO()
         with mock.patch.object(mu, "need_repo", return_value=self.root), contextlib.redirect_stdout(out):
-            self.assertEqual(mu.cmd_search(SimpleNamespace(terms=query, all=False, limit=8)), 0)
+            self.assertEqual(mu.cmd_search(SimpleNamespace(terms=query, all=False, limit=8, json=False)), 0)
         self.assertIn("ops/gui.md", out.getvalue().splitlines()[0])
         self.assertIn("[symptom link]", out.getvalue().splitlines()[0])
         self.assertIn("trigger: ops/README.md:", out.getvalue())

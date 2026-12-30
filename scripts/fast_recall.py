@@ -19,7 +19,7 @@ import time
 import unicodedata
 from recall_client import socket_path, exchange
 
-VERSION = 3
+VERSION = 4
 MAX_DOC = 512 * 1024
 EVENTS = {
     "UserPromptSubmit",
@@ -29,24 +29,12 @@ EVENTS = {
     "SessionStart",
     "PostCompact",
 }
-BILL = re.compile(
-    r"locked due to a billing issue|billing (?:issue|lock)|(?:github|actions|ci).{0,12}(?:账单|付款).{0,8}(?:锁|异常)|(?:actions|ci).{0,15}账单",
-    re.I,
-)
-RELEASE = re.compile(
-    r"发版|出包|发(?:布)?(?:个|这个|一下)?(?:新|正式|预览)?(?:软件|版本|项目|版|(?:到)?\s*github)|发布到\s*github|打包.{0,8}发布|\b(?:gh\s+release|github\s+release|release\s+(?:(?:this|the)\s+(?:project|package|cli|app|tool|version|build)\b|v?\d)|cut a release|git\s+push\b.{0,55}(?:--tags|\bv\d+\.))",
-    re.I,
-)
-CI = re.compile(
-    r"\bgh\s+(?:run|workflow)\b|github\s*(?:actions|ci)\b|(?:\bci\b|流水线).{0,8}(?:没跑|失败|不启动|没启动|卡住)",
-    re.I,
-)
 NEG = re.compile(
     r"不要发版|不发版|不发布|先别发布|do not (?:release|publish)|don't (?:release|publish)",
     re.I,
 )
 ERROR = re.compile(
-    r"error|fail(?:ed|ure)?|timeout|denied|timed out|失败|超时|拒绝|不可用|报错|没启动|没跑|不启动|卡住|exception",
+    r"error|fail(?:ed|ure)?|timeout|denied|timed out|not started|locked|blocked|失败|超时|拒绝|不可用|报错|没启动|没跑|不启动|卡住|exception",
     re.I,
 )
 NOISE = set(
@@ -167,20 +155,6 @@ def extract(mu, rel, text):
             rules.append(parse_rule(mu, raw, rel))
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
-    lower = normalized(text)
-    # Require corroboration in the user's notes; never assume a current lock.
-    billing = bool(
-        BILL.search(lower) and CI.search(lower) and "memory-use:recall" not in text
-    )
-    runner = bool(billing and re.search(r"自托管|self.hosted", lower))
-    local = bool(billing and re.search(r"gh release create|本地发版|本机发版", lower))
-    build = bool(
-        runner
-        and re.search(
-            r"\bbuild\b.{0,20}(?:自托管|runner|顶 ci|替代)|自托管.{0,24}\bbuild\b",
-            lower,
-        )
-    )
     title = " ".join(re.findall(r"^#{1,3} (.{2,160})$", text, re.M)[:10])
     plain = "memory-use:recall" not in text
     terms = words(rel + " " + title) if plain else set()
@@ -193,9 +167,6 @@ def extract(mu, rel, text):
     )
     return dict(
         rules=rules,
-        runner=runner,
-        local=local,
-        build=build,
         terms=" ".join(sorted(digest(t) for t in terms)),
         aliases=[],
         concepts=concepts,
@@ -303,15 +274,8 @@ def content(ev, kind):
         raw = ev.get("error") or ev.get("tool_response") or ev.get("tool_output") or ""
         result = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
         result = result[:4000] + " " + result[-2000:]
-        if BILL.search(result):
-            return "github actions billing issue"
         if kind == "PostToolUse" and not ERROR.search(result):
             return ""
-        cmd = inp.get("command") or inp.get("cmd") or ""
-        if isinstance(cmd, str) and (
-            CI.search(cmd[:1000]) or RELEASE.search(cmd[:1000])
-        ):
-            return "github actions " + result
         return result
     return ""
 
@@ -322,9 +286,7 @@ class Snapshot:
         self.db = db
         self.rules = []
         self.aliases = []
-        self.release = None
         self.topics = {}
-        flags = set()
         for rel, raw in db.execute("select path,data from docs order by path"):
             item = json.loads(raw)
             self.rules.extend(item["rules"])
@@ -341,18 +303,6 @@ class Snapshot:
                         ),
                     )
                 )
-            flags.update(k for k in ("runner", "local", "build") if item[k])
-        if flags:
-            fallback = (
-                "build 自托管"
-                if "build" in flags
-                else "自托管"
-                if "runner" in flags
-                else ""
-            )
-            if "local" in flags:
-                fallback += ("或" if fallback else "") + "本地发版"
-            self.release = f"历史：GitHub CI 账单锁时，核验 {fallback}。"
         self.projects = {r["scope"] for r in self.rules if r["scope"] != "*"}
         self.terms = {}
         for r in self.rules:
@@ -406,17 +356,11 @@ class Snapshot:
     def lookup(self, text, project, start=False):
         if not start and not text.strip():
             return None
-        if NEG.search(text) and not BILL.search(text):
+        if NEG.search(text):
             return None
         explicit = self.rank(text, project, start)
         if explicit or start:
             return explicit
-        if (
-            self.release
-            and not NEG.search(text)
-            and (RELEASE.search(text) or BILL.search(text) or CI.search(text))
-        ):
-            return ("release", self.release, "intent")
         terms = words(text)
         for primary, group in self.aliases:
             if any(
@@ -544,6 +488,7 @@ class Engine:
         if kind == "status":
             return dict(
                 ready=bool(self.snapshot),
+                code=str(Path(__file__).resolve().parents[1]),
                 index=self.stats,
                 counts=dict(self.counts),
                 sessions=len(self.sessions),

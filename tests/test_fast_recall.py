@@ -56,8 +56,11 @@ class FastTests(unittest.TestCase):
         )
 
     def billing(self):
-        (self.root / "publish.md").write_text(
-            "# GitHub Actions\nThe job was not started because your account is locked due to a billing issue. build 自托管 runner 或本地发版。"
+        self.rule(
+            "publish",
+            "CI 锁住时用 build",
+            key="ci-lock",
+            triggers=["发版", "github release", "gh release", "gh run", "github actions", "billing issue", "ci 没启动", "发个新版本"],
         )
         self.build()
 
@@ -110,9 +113,23 @@ class FastTests(unittest.TestCase):
         ]:
             self.assertFalse(self.ev(q=q, sid=q))
 
-    def test_rules_require_evidence(self):
+    def test_no_advice_without_a_rule_in_the_notes(self):
+        """What to do about a locked CI is somebody's own experience: it comes from a rule in the notes or not at all."""
+        locked = "The job was not started because your account is locked due to a billing issue"
+        for body in (None, f"# Lantern\n{locked}. GitHub Actions 账单锁时用 build 自托管 runner 或本地发版 gh release create。"):
+            if body:
+                (self.root / "lantern.md").write_text(body)
+            self.build()
+            for n, q in enumerate(("发布 GitHub Release", "帮我把这个项目发版", "CI 没启动")):
+                self.assertFalse(self.ev(q=q, sid=f"{bool(body)}{n}"))
+            for n, command in enumerate(("git fetch origin", "gh run view 1", "gh release create v3", "git push --tags")):
+                sid = f"{bool(body)}-{n}"
+                self.assertFalse(self.ev("PreToolUse", sid=sid, tool_input={"command": command}))
+                self.assertFalse(self.ev("PostToolUse", sid=sid, tool_input={"command": command}, tool_response={"output": locked}))
+        self.rule("lock", "先看锁还在不在", key="ci-lock", triggers=["locked due to a billing issue"])
         self.build()
-        self.assertFalse(self.ev(q="发布 GitHub Release"))
+        self.assertFalse(self.ev("PostToolUse", sid="new", tool_input={"command": "git fetch"}, tool_response="error: branch exists"))
+        self.assertIn("先看锁还在不在", self.ev("PostToolUse", sid="new", tool_response={"exit_code": 0, "output": locked}))
 
     def test_fts(self):
         (self.root / "network.md").write_text(
@@ -205,15 +222,6 @@ class FastTests(unittest.TestCase):
         self.billing()
         self.assertIn(
             "build", self.ev("PreToolUse", tool_name="mcp__github__get_workflow_run")
-        )
-        self.assertIn(
-            "build",
-            self.ev(
-                "PostToolUse",
-                sid="failed",
-                tool_input={"command": "gh run view 1"},
-                tool_response={"conclusion": "failure"},
-            ),
         )
         self.assertIn(
             "build", self.ev("PostToolUse", sid="ci", tool_response="CI 没启动")
