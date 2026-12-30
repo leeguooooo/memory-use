@@ -19,7 +19,11 @@ memory-use is an open-source skill and command-line helper published by Guo Li (
 
 ## Retention and control
 
-Your data stays in your repository and on your computer for as long as you keep it. You can delete notes, the local config file, or the whole repository at any time; memory-use keeps no other copy.
+Your data stays in your repository and on your computer for as long as you keep it. You can delete notes, the local config file, or the whole repository at any time; the opt-in fast recall service additionally stores local derived data as described below.
+
+## Optional fast recall
+
+The local service keeps note paths, aliases, hashed title terms, rule metadata and approved hint text in a private SQLite directory under the current user's memory-use state. Hooks forward bounded input to a same-user Unix socket only. The service retains short-lived session state in RAM. Returned hints may enter the configured assistant's context. Do not put private values into rule metadata. The macOS installer backs up existing host configurations in a private rollback directory. Keep these backups local. Stop the service before deleting its index. See docs/fast-recall.md.
 
 ## Contact
 

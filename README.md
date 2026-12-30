@@ -1,5 +1,7 @@
 # memory-use
 
+[Optional fast local recall and rollback](docs/fast-recall.md)
+
 **English** | [中文](README.zh-CN.md)
 
 [Changelog](CHANGELOG.md) · [Releases & downloads](https://github.com/leeguooooo/memory-use/releases) · [User guide](docs/guide.md)

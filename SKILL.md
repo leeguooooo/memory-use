@@ -5,7 +5,7 @@ description: Read and maintain the user's portable long-term memory — a privat
 
 # memory-use
 
-Without hooks, use `memory_recall` for relevant context before work. Use `memory_note` for new durable facts only when the user asks to save them. Run `memory-use mcp` for the four stdio tools. `memory_read` accepts relative Markdown paths. `memory_sync` runs normal repository synchronization. Notes are committed locally and configured autosync may push them.
+Without hooks, use `memory_recall` for relevant context before work. Use `memory_note` for new durable facts only when the user asks to save them. Run `memory-use mcp` for stdio tools including memory_hint. `memory_read` accepts relative Markdown paths. `memory_sync` runs normal repository synchronization. Notes are committed locally and configured autosync may push them.
 
 AI sessions lose context, and an agent's local memory (`~/.claude/projects/*/memory`) stays on one machine. A private git repo of Markdown notes is the portable, cross-session memory. This skill reads it before work, writes durable facts back after work, keeps it synced in the background, and brings it to a new computer with one line.
 
@@ -47,6 +47,9 @@ python3 $M migrate [--push]                   # on the OLD computer: what is not
 - If the user asks to set up memory and has no repo, offer `init --create` (it creates a **private** GitHub repo — ask first, it is outward-facing).
 
 ## Before work (recall)
+
+When fast recall is enabled, treat a short hint as a historical lead. Check current conditions before acting. Do not automatically fetch a full brief if the hint is sufficient. If an operation reports a remote failure even with exit code zero, consider the operation and the diagnostic together. With no host hook, memory_hint can return a compact local lead. An empty hint never blocks work. Detailed setup and rollback: docs/fast-recall.md.
+
 
 When a hook line says `memory-use: the notes know about X` (on a user message) or `that command failed and the notes know about X` (after a failed command), run the suggested `brief` before doing anything else — and before retrying the command — the notes usually hold the gotcha you are about to rediscover. New nicknames the user uses for a machine or service ("windows 电脑") belong in `glossary.md`, so the hook and search recognise them next time.
 

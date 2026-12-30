@@ -1314,8 +1314,12 @@ def claude_plugin() -> str | None:
         plugins = json.loads((Path.home() / ".claude" / "plugins" / "installed_plugins.json").read_text(encoding="utf-8")).get("plugins", {})
     except (OSError, ValueError, AttributeError):
         return None
+    try:
+        enabled = json.loads((Path.home() / ".claude/settings.json").read_text(encoding="utf-8")).get("enabledPlugins", {})
+    except (OSError, ValueError, AttributeError):
+        enabled = {}
     for key, installs in plugins.items():
-        if key.startswith("memory-use@"):
+        if key.startswith("memory-use@") and (not isinstance(enabled, dict) or enabled.get(key) is not False):
             ver = next((i.get("version") for i in installs if isinstance(i, dict) and i.get("version")), None) \
                 if isinstance(installs, list) else None
             return f"{key} {ver}" if ver else key
@@ -3720,6 +3724,11 @@ def cmd_voice(a) -> int:
     return import_recordings(opts.get("source"), transcript=bool(opts.get("transcript")), push=a.push)
 
 
+def cmd_fast(a) -> int:
+    from fast_recall import cli
+    return cli(sys.modules[__name__], a)
+
+
 def cmd_mcp(_a) -> int:
     from memory_stdio import serve
     return serve(sys.modules[__name__])
@@ -3736,6 +3745,12 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--no-autosync", action="store_true"); s.add_argument("--every", type=int, default=15, help="autosync interval, minutes")
     s.add_argument("--yes", action="store_true", help="noninteractive setup with explicit --repo and --create")
     s.set_defaults(fn=cmd_init)
+    s = sub.add_parser("fast", help="local bounded advisory recall, separate from explicit recall")
+    s.add_argument("mode", choices=["serve", "index", "hint", "status"])
+    s.add_argument("text", nargs="?", default="")
+    s.add_argument("--session")
+    s.add_argument("--cwd")
+    s.set_defaults(fn=cmd_fast)
     s = sub.add_parser("recall", help="find matching notes")
     s.add_argument("query"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_recall)
     s = sub.add_parser("note", help="commit one inbox note locally; with --key, saving again updates it")
@@ -3846,7 +3861,7 @@ def main(argv: list[str] | None = None) -> int:
         if not a.repo:
             p.error("init --yes requires --repo")
         os.environ.update(GIT_TERMINAL_PROMPT="0", GH_PROMPT_DISABLED="1")
-    if a.cmd not in ("upgrade", "autosync", "hook", "mcp", "recall", "note", "forget") and not getattr(a, "json", False):
+    if a.cmd not in ("fast", "upgrade", "autosync", "hook", "mcp", "recall", "note", "forget") and not getattr(a, "json", False):
         update_notice()
     a.cmd = cmd
     if a.fn in (cmd_note, cmd_recall, cmd_forget):
