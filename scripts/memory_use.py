@@ -982,7 +982,45 @@ end tell
 return out"""
 
 
+def reminders_use(*args: str, stdin: str = "") -> dict | None:
+    """Answer of the reminders-use CLI. None: it is not there, has no access yet, or may not use the list named."""
+    exe = os.environ.get("MEMORY_USE_REMINDERS_USE", shutil.which("reminders-use") or "")
+    if not exe:
+        return None
+
+    def ask(*argv: str) -> dict:
+        try:
+            r = subprocess.run([exe, *argv, "--json"], input=stdin, text=True, capture_output=True, timeout=120)
+            got = json.loads(r.stdout)
+        except subprocess.TimeoutExpired:
+            sys.exit("reminders-use did not answer in 120 s")
+        except (OSError, ValueError):
+            sys.exit("reminders-use gave no answer; try `reminders-use status`")
+        return got if isinstance(got, dict) else {}
+
+    if ask("status").get("status", {}).get("access") != "granted":
+        return None
+    got = ask(*args)
+    if got.get("ok"):
+        return got
+    error = got.get("error", {})
+    if error.get("code") in ("list_missing", "list_not_owned"):  # a list of the user's: AppleScript can reach it
+        return None
+    sys.exit("reminders-use: " + str(error.get("message") or error.get("code") or "failed"))
+
+
+def local_due(s: str) -> str:
+    """reminders-use gives a day, or a moment in UTC."""
+    return s if len(s) <= 10 else f"{dt.datetime.fromisoformat(s.replace('Z', '+00:00')).astimezone():%Y-%m-%d %H:%M}"
+
+
 def cmd_remind(a) -> int:
+    if a.action == "ls" and (got := reminders_use("show", *(["--list", a.list] if a.list else []))):
+        rows = sorted(((r["title"], local_due(r.get("due") or "")) for r in got.get("reminders", [])), key=lambda r: (not r[1], r[1]))
+        for title, due in rows:
+            print(f"{due or '—':16}  {title}")
+        print(f"\n{len(rows)} open reminder(s)" + (f" in {a.list}" if a.list else " in the lists reminders-use may use; --list NAME shows another"))
+        return 0
     if a.action == "ls":
         rows = [(l.split("\t") + [""])[:2] for l in osa(REMIND_LS.replace("LIST", osa_list(a.list))).splitlines() if l.strip()]
         rows.sort(key=lambda r: (not r[1], r[1]))
@@ -998,6 +1036,10 @@ def cmd_remind(a) -> int:
         sys.exit("refusing: the reminder looks like it contains a secret (" + ", ".join(sorted({h for _, h in hits}))
                  + "). Reminders sync through iCloud — store the secret with `secret put` and write only the pointer.")
     due = parse_due(a.due) if a.due else None
+    got = reminders_use("add", title, *(["--due", f"{due:%Y-%m-%dT%H:%M}"] if due else []), *(["--list", a.list] if a.list else []),
+                        *(["--notes", "-"] if a.note else []), stdin=a.note or "")
+    if got:
+        return added(title, got["results"][0]["reminder"]["list"], due)
     props = f"name:{as_text(title)}" + (f", body:{as_text(a.note)}" if a.note else "")
     script = [osa_date("d", due)] if due else []
     script += ['tell application "Reminders"', f"  tell {osa_list(a.list)}",
@@ -1006,8 +1048,12 @@ def cmd_remind(a) -> int:
         script += ["  set due date of r to d", "  set remind me date of r to d"]
     script += ["  return id of r", "end tell"]
     osa("\n".join(script))
+    return added(title, a.list or "default list", due)
+
+
+def added(title: str, where: str, due: dt.datetime | None) -> int:
     when = f" due {due:%Y-%m-%d %H:%M}" if due else ""
-    print(f"added to Reminders ({a.list or 'default list'}){when}. Optional pointer for the note:")
+    print(f"added to Reminders ({where}){when}. Optional pointer for the note:")
     print(f"  ⏰ 提醒事项：{title}" + (f"（{due:%Y-%m-%d}）" if due else ""))
     return 0
 
@@ -3455,7 +3501,7 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("remind", help="Apple Reminders, one-way: add a dated reminder | ls open ones")
     s.add_argument("action", choices=["add", "ls"]); s.add_argument("args", nargs="*")
     s.add_argument("--due", help="YYYY-MM-DD (alert at 09:00) or 'YYYY-MM-DD HH:MM'")
-    s.add_argument("--list", help="Reminders list name (default: the default list)")
+    s.add_argument("--list", help="Reminders list name (default: the list of reminders-use if installed, else the default list)")
     s.add_argument("--note", help="reminder body")
     s.set_defaults(fn=cmd_remind)
     s = sub.add_parser("log", help="recent commits"); s.add_argument("n", nargs="?", type=int, default=10); s.set_defaults(fn=cmd_log)
