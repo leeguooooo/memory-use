@@ -474,7 +474,7 @@ class MemoryUseTest(MemoryUseCase):
     def test_eval_keeps_original_question_and_keyword_retry_separate(self):
         (self.root / "nas/network.md").write_text("# 新电脑接入\n\n**Key points**\n- 新电脑先配置私人 VPN\n")
         report = mu.evaluate_recall(self.root, [
-            ("original", "换电脑了怎么接回家里的网络", "nas/network.md", ""),
+            ("original", "断网以后怎么恢复", "nas/network.md", ""),
             ("retry", "新电脑 私人 VPN", "nas/network.md", "")])
         self.assertEqual(report["summary"]["original"]["brief_present"], 0)
         self.assertEqual(report["summary"]["retry"]["brief_present"], 1)

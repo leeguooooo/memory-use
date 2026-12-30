@@ -42,6 +42,20 @@ memory-use lessons             # 哪些笔记反复撞上命令失败、事后�
 
 术语表可以写 `- 出口故障 / gateway-recovery — 见 vpn/route.md`。即使文章正文没用这些词，搜索也能找到它，并标注 `[glossary link]`。`search`、`brief`、`show` 会提示超过复核期限或已废弃的笔记；默认期限是 120 天，可用 `复核：30d` 调整，用 `复核：长期` 关闭按日期提醒。读取不会刷新笔记的更新日期。
 
+只在一段时间里成立的事，在开头那行写明：`> 更新：2026-12-30 · 有效至：2027-01-03`。那天还算有效，之后排在仍然有效的后面，并带提醒。
+
+### 给别的程序用
+
+| 命令 | 返回 |
+| --- | --- |
+| `search <词或整句问题> --json` | `[{path, title, heading, line, score, key, date, until, status, text: [{line, text}]}]`，没有匹配时是 `[]` |
+| `notes --json [--all]` | `[{path, title, key, date, until, status, source, links, backlinks, aliases}]` |
+| `glossary --json` | `[{names, see}]` |
+| `note --title … --body … [--source …] [--date …] [--until …] [--key …]` | `{path, committed, outcome, commit}`，outcome 是 `created`、`updated`、`unchanged` 或 `kept` |
+| `forget --key … [--force]` | 同上，outcome 是 `removed`、`missing` 或 `kept` |
+
+`status` 有 `current`、`stale`（过了复核期限）、`conflict`（笔记里写明有冲突）、`expired`、`superseded`（已废弃或在 `archive/`）。`note` 和 `forget` 不管哪种结果都以 0 退出，要看 outcome：`kept` 表示有人改过或归档了这篇，什么都没动。两者只在本机提交，由自动同步或 `sync` 推送。key 写在笔记末尾的注释里，跟着笔记走。有 key 的笔记用 key 来指，路径在归类后会变。
+
 搜索和召回钩子统一处理 Unicode 兼容写法：`ＷＡＲＰ` 能匹配 `WARP`，组合方式不同的重音字符也能匹配。笔记、展示的片段和文件路径保留原文。这只是字符规范化，不提供语义搜索。
 
 `brief` 预算不足时，会缩短过长条目并标出省略，让后面的相关来源也有机会保留；完整路径和复核警告随片段展示，背景摘要使用剩余空间。多个钩子同时更新本地状态时会串行处理；不可读的状态文件会保留，并由 `doctor` 提示。[故障实验和验证边界](deep-experiments.md)记录了具体结果。
