@@ -124,6 +124,18 @@ class InstallTests(unittest.TestCase):
         self.assertIn("plugin is on in Codex", said)
         self.assertEqual(self.code(), str(self.new))
 
+    def test_upgrade_keeps_the_hooks_of_a_host_and_names_a_short_timeout(self):
+        self.install_old()
+        self.assertNotIn("less than", self.run_("i.upgrade()"))
+        self.claude.write_text(self.claude.read_text().replace('"timeout": 10', '"timeout": 1'))
+        chosen = self.claude.read_bytes()
+        said = self.run_("i.upgrade()")
+        self.assertIn("Claude Code gives the hook less than 10 s", said)
+        self.assertNotIn("Codex gives", said)
+        self.assertEqual(self.claude.read_bytes(), chosen)
+        self.run_(f"i.rollback(Path({str(self.backups()[0])!r}))")
+        self.assertEqual(json.loads(self.claude.read_bytes())["hooks"], {})      # found again with another timeout too
+
     def test_a_failed_upgrade_brings_the_old_one_back(self):
         installed = self.install_old()
         (self.new / "scripts/fast_recall.py").write_text("raise SystemExit('broken')\n")

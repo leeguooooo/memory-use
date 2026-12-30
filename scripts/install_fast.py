@@ -25,6 +25,7 @@ STATE = socket_path().parent
 MARKER = STATE / "allow-family"
 PARENT = STATE.parent / "recall-backups"
 DOMAIN = f"gui/{os.getuid()}"
+HOOK_TIMEOUT = 10  # the hook needs milliseconds; on a busy computer starting any process can take a second
 WAIT = 30  # seconds for the service to read the notes for the first time
 CONFIGS = (
     HOME / ".codex/hooks.json",
@@ -109,7 +110,7 @@ def hooks(claude):
     for event in names:
         rule = {
             "hooks": [
-                {"type": "command", "command": shlex.quote(str(BIN)), "timeout": 1}
+                {"type": "command", "command": shlex.quote(str(BIN)), "timeout": HOOK_TIMEOUT}
             ]
         }
         if "ToolUse" in event:
@@ -120,6 +121,21 @@ def hooks(claude):
             )
         result[event] = rule
     return result
+
+
+def ours(batch):
+    """The rules in a host's list that run this hook, whatever timeout the user gave them."""
+    command = shlex.quote(str(BIN))
+    return [r for r in batch if isinstance(r, dict) and r.get("hooks")
+            and all(isinstance(h, dict) and h.get("command") == command for h in r["hooks"])]
+
+
+def short_timeouts():
+    """The hosts that may refuse a command because the hook could not start in time."""
+    for host, file in (("Claude Code", CONFIGS[1]), ("Codex", CONFIGS[0])):
+        rules = json.loads(file.read_bytes()).get("hooks", {}) if file.exists() else {}
+        if any(h.get("timeout", HOOK_TIMEOUT) < HOOK_TIMEOUT for batch in rules.values() for r in ours(batch) for h in r["hooks"]):
+            yield host, file
 
 
 def sha(data):
@@ -133,7 +149,7 @@ def settings(file, claude, fresh=True):
         cfg["enabledPlugins"][PLUGIN] = False
     for event, rule in hooks(claude).items():
         batch = cfg.setdefault("hooks", {}).setdefault(event, [])
-        if rule not in batch:
+        if not ours(batch):
             batch.append(rule)
     if file.exists() and cfg == json.loads(old):
         return old  # already set up: leave the file exactly as it is
@@ -256,10 +272,11 @@ def unmerge(p, old):
     claude = p == HOME / ".claude/settings.json"
     before = json.loads(old or b"{}")
     result = json.loads(p.read_bytes())
-    for name, rule in hooks(claude).items():
+    for name in hooks(claude):
         batch = result.get("hooks", {}).get(name, [])
-        if rule in batch and rule not in before.get("hooks", {}).get(name, []):
-            batch.remove(rule)
+        if not ours(before.get("hooks", {}).get(name, [])):
+            for mine in ours(batch):
+                batch.remove(mine)
         if not batch and name not in before.get("hooks", {}):
             result.get("hooks", {}).pop(name, None)
     if (
@@ -366,6 +383,9 @@ def upgrade(binary=None):
                          f"use --rollback {first_backup()}, then --apply")
     entries = switch(binary or BIN, checkout(), fresh=False)
     follow({e["path"]: e["updated"] for e in entries})
+    for host, file in short_timeouts():
+        print(f"note: {host} gives the hook less than {HOOK_TIMEOUT} s and may refuse a command on a busy computer; "
+              f"raise its timeout in {file}. Left as it is")
     for host in plugin_hosts():
         print(f"note: the memory-use plugin is on in {host} as well, so its older hints may come on top; left as it is")
     print("upgraded; the hook commands are the same, so their review in Codex stays valid")
