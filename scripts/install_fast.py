@@ -126,10 +126,10 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def settings(file, claude):
+def settings(file, claude, fresh=True):
     old = file.read_bytes() if file.exists() else b"{}"
     cfg = json.loads(old)
-    if claude and PLUGIN in cfg.get("enabledPlugins", {}):
+    if fresh and claude and PLUGIN in cfg.get("enabledPlugins", {}):
         cfg["enabledPlugins"][PLUGIN] = False
     for event, rule in hooks(claude).items():
         batch = cfg.setdefault("hooks", {}).setdefault(event, [])
@@ -152,7 +152,16 @@ def configure(file):
     return text.encode()
 
 
-def configure_files(binary, root):
+def plugin_hosts():
+    """The hosts where the memory-use plugin, with hooks of its own, is switched on."""
+    claude, codex = CONFIGS[1], CONFIGS[2]
+    if claude.exists() and json.loads(claude.read_bytes()).get("enabledPlugins", {}).get(PLUGIN):
+        yield "Claude Code"
+    if codex.exists() and tomllib.loads(codex.read_text()).get("plugins", {}).get(PLUGIN, {}).get("enabled"):
+        yield "Codex"
+
+
+def configure_files(binary, root, fresh=True):
     if not binary.is_file() or not os.access(binary, os.X_OK):
         raise ValueError("missing executable")
     launcher = {
@@ -177,7 +186,9 @@ def configure_files(binary, root):
         (HOME / ".codex/hooks.json", False),
         (HOME / ".claude/settings.json", True),
     ]:
-        yield file, settings(file, claude), 0o600
+        yield file, settings(file, claude, fresh), 0o600
+    if not fresh:
+        return  # whether the plugin is on was settled at installation; since then it is the user's choice
     cfg = HOME / ".codex/config.toml"
     if cfg.exists():
         yield cfg, configure(cfg), 0o600
@@ -353,12 +364,14 @@ def upgrade(binary=None):
     if not (program() / "scripts/memory_use.py").is_file():
         raise ValueError(f"the installed version is gone from {program()}, so a failure could not be undone; "
                          f"use --rollback {first_backup()}, then --apply")
-    entries = switch(binary or BIN, checkout())
+    entries = switch(binary or BIN, checkout(), fresh=False)
     follow({e["path"]: e["updated"] for e in entries})
+    for host in plugin_hosts():
+        print(f"note: the memory-use plugin is on in {host} as well, so its older hints may come on top; left as it is")
     print("upgraded; the hook commands are the same, so their review in Codex stays valid")
 
 
-def switch(binary, root):
+def switch(binary, root, fresh=True):
     from fast_recall import private_dir
 
     private_dir()
@@ -367,7 +380,7 @@ def switch(binary, root):
         time.sleep(0.2)
         backup = PARENT / time.strftime("%Y%m%d-%H%M%S")
     backup.mkdir(mode=0o700, parents=True)
-    files = list(configure_files(binary, root))
+    files = list(configure_files(binary, root, fresh))
     links = [(CLI, root / "scripts/memory_use.py")] + [
         (HOME / d / "memory-use", root)
         for d in (".agents/skills", ".claude/skills", ".codex/skills")

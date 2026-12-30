@@ -113,6 +113,17 @@ class InstallTests(unittest.TestCase):
         self.before.pop(str(self.claude))
         self.assertEqual((after, self.code()), (self.before, None))
 
+    def test_upgrade_leaves_a_plugin_that_was_switched_on_again(self):
+        self.install_old()
+        self.claude.write_text(self.claude.read_text().replace('plugins": false', 'plugins": true'))
+        self.codex.write_text('a = 1\n\n[plugins."memory-use@leeguooooo-plugins"]\nenabled = true\n')
+        chosen = self.claude.read_bytes(), self.codex.read_bytes()
+        said = self.run_("i.upgrade()")
+        self.assertEqual((self.claude.read_bytes(), self.codex.read_bytes()), chosen)
+        self.assertIn("plugin is on in Claude Code", said)
+        self.assertIn("plugin is on in Codex", said)
+        self.assertEqual(self.code(), str(self.new))
+
     def test_a_failed_upgrade_brings_the_old_one_back(self):
         installed = self.install_old()
         (self.new / "scripts/fast_recall.py").write_text("raise SystemExit('broken')\n")
