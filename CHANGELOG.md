@@ -4,7 +4,7 @@
 
 ## Unreleased
 
-- `init --local` starts notes only on this computer, without a GitHub account and without a git name. `init --repo` connects a private repo later: an empty one receives the notes, one that has notes keeps them all and gets yours added. If that fails, nothing has changed.
+- `init --local` starts notes only on this computer, without a GitHub account and without a git name. `init --repo` connects a private repo later: an empty one receives the notes, one that has notes keeps them all and gets yours added. If that fails, nothing has changed. Tested with local git repos only: connecting a real private repo on GitHub, and Windows, are not tried yet.
 - `status` and `status --json` say where the notes are, how many, when they were last synced and why not, without using the network.
 - `init --create` no longer stops when git has no name and email yet.
 - Fast recall: new installations give the hook 10 s in the hosts instead of 1. On a very busy computer starting a process alone can take that long, and Claude Code then refuses the command. An upgrade leaves your timeout as it is and tells you if it is short.
