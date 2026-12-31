@@ -55,7 +55,9 @@ memory-use lessons             # 哪些笔记反复撞上命令失败、事后�
 | `notes --json [--all]` | `[{path, title, key, date, until, status, source, links, backlinks, aliases}]` |
 | `glossary --json` | `[{names, see}]` |
 | `note --title … --body … [--source …] [--date …] [--until …] [--key …]` | `{path, committed, outcome, commit}`，outcome 是 `created`、`updated`、`unchanged` 或 `kept` |
-| `forget --key … [--force]` | 同上，outcome 是 `removed`、`missing` 或 `kept` |
+| `note --batch [--folder 名字] [--dry-run]`，从标准输入读 JSON 列表 `{title, body, key, source, date, until}` | `[{key, path, outcome, error}]`，outcome 同上，另有 `secret` 和 `invalid`：这两种不存，其余照存 |
+| `forget --key … [--force]` | 同单条的 `note`，outcome 是 `removed`、`missing` 或 `kept` |
+| `forget --prefix import/2026-12-31/ [--force]` | key 以它开头的所有笔记的 `[{key, path, outcome}]` |
 
 `status` 有 `current`、`stale`（过了复核期限）、`conflict`（笔记里写明有冲突）、`expired`、`superseded`（已废弃或在 `archive/`）。`note` 和 `forget` 不管哪种结果都以 0 退出，要看 outcome：`kept` 表示有人改过或归档了这篇，什么都没动。两者只在本机提交，由自动同步或 `sync` 推送。key 写在笔记末尾的注释里，跟着笔记走。有 key 的笔记用 key 来指，路径在归类后会变。
 

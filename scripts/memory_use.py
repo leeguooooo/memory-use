@@ -3662,10 +3662,9 @@ def note_result(root: Path, relative: str, outcome: str) -> dict:
     return {"path": relative, "committed": bool(commit) and not dirty, "outcome": outcome, "commit": commit or None}
 
 
-def note_local(title: str, body: str, source: str | None = None, date: str | None = None,
-               until: str | None = None, key: str | None = None) -> dict:
-    """Save a note in the inbox and commit it locally. With a key, saving again updates that note where it is now.
-    outcome: created, updated, unchanged, or kept (somebody edited or archived it, so it was left alone)."""
+def note_text(title: str, body: str, source: str | None = None, date: str | None = None,
+              until: str | None = None, key: str | None = None):
+    """(what the note says when it was updated on a given day, that day), or ValueError."""
     title = one_line(title, "title", 160)
     if not body.strip() or len(body) > 64000:
         raise ValueError("expected a non-empty body of at most 64000 characters")
@@ -3681,8 +3680,34 @@ def note_local(title: str, body: str, source: str | None = None, date: str | Non
         text = f"# {title}\n\n{meta}\n\n{body.strip()}\n"
         return text + f"\n<!-- memory-use key={key} sum={key_sum(text)} -->\n" if key else text
 
+    return render, date or dt.date.today().isoformat()
+
+
+def same_note(before: str, render, date: str | None, text: str) -> bool:
+    """Saving the same again on another day is not news, unless the caller says when it was checked."""
+    day = UPDATED.search("\n".join(note_head(before)))
+    return before.strip() == (render(day[1]) if day and not date else text).strip()
+
+
+def new_note(d: Path, text: str, folder: str | None = None) -> str:
+    inbox = d / "inbox"
+    for part in (inbox, inbox / folder) if folder else (inbox,):
+        if part.is_symlink():
+            raise ValueError("unsafe inbox")
+        part.mkdir(mode=0o700, exist_ok=True)
+        inbox = part
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=inbox, prefix="note-", suffix=".md", delete=False) as f:
+        f.write(text)
+    return Path(f.name).relative_to(d).as_posix()
+
+
+def note_local(title: str, body: str, source: str | None = None, date: str | None = None,
+               until: str | None = None, key: str | None = None) -> dict:
+    """Save a note in the inbox and commit it locally. With a key, saving again updates that note where it is now.
+    outcome: created, updated, unchanged, or kept (somebody edited or archived it, so it was left alone)."""
+    render, day = note_text(title, body, source, date, until, key)
     d = need_repo().resolve()
-    text = render(date or dt.date.today().isoformat())
+    text = render(day)
     if "memory-use: allow" in text or scan_text(text, load_known_secrets(), load_known_hashes()):
         raise ValueError("possible secret in note")
     with repository_operation_lock(d):
@@ -3694,27 +3719,103 @@ def note_local(title: str, body: str, source: str | None = None, date: str | Non
             relative = path.relative_to(d).as_posix()
             if not untouched or relative.startswith("archive/"):
                 return note_result(d, relative, "kept")
-            day = UPDATED.search("\n".join(note_head(before)))
-            # Saving the same again on another day is not news, unless the caller says when it was checked.
-            same = before.strip() == (render(day[1]) if day and not date else text).strip()
+            same = same_note(before, render, date, text)
             outcome = "unchanged" if same else "updated"
             if not same:
                 atomic_write_text(path, text)
         else:
-            inbox = d / "inbox"
-            if inbox.is_symlink():
-                raise ValueError("unsafe inbox")
-            inbox.mkdir(mode=0o700, exist_ok=True)
-            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=inbox,
-                                             prefix="note-", suffix=".md", delete=False) as f:
-                f.write(text)
-            relative, outcome = Path(f.name).relative_to(d).as_posix(), "created"
+            relative, outcome = new_note(d, text), "created"
         result = note_result(d, relative, outcome)
         if not result["committed"]:
             if not commit_note(d, relative, "notes: update inbox entry" if old else "notes: add inbox entry"):
                 raise ValueError(f"note retained at {relative}, local commit failed")
             result = note_result(d, relative, outcome)
     return result
+
+
+BATCH_FIELDS = {"title", "body", "source", "date", "until", "key"}
+COMMIT_AT_ONCE = 200    # paths go on a command line, which Windows keeps short
+
+
+def keyed_notes(root: Path) -> dict[str, list[tuple[Path, str, bool]]]:
+    """key -> [(file, text, untouched)] of all notes that have one."""
+    found: dict[str, list[tuple[Path, str, bool]]] = {}
+    for path in md_files(root, include_archive=True):
+        if path.is_symlink():
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        mark = note_key(text)
+        if mark:
+            found.setdefault(mark[0], []).append((path, text, mark[1]))
+    return found
+
+
+def commit_notes(d: Path, paths: list[str], message: str) -> None:
+    for i in range(0, len(paths), COMMIT_AT_ONCE):
+        import contextlib
+        import io
+        args = argparse.Namespace(paths=paths[i:i + COMMIT_AT_ONCE], message=message, trailer=None, no_push=True)
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            if _save_locked(args, d):
+                raise ValueError("local commit failed: " + said.getvalue().strip()[:300])
+
+
+def notes_local(items: list, folder: str | None = None, dry_run: bool = False) -> list[dict]:
+    """Save many notes at once, each with a key. One that cannot be saved does not stop the others.
+    outcome: as for one note, or secret, or invalid (with error). dry_run says the same and writes nothing."""
+    if not isinstance(items, list) or len(items) > 5000:
+        raise ValueError("expected a JSON list of at most 5000 notes")
+    if folder is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,59}", folder):
+        raise ValueError("expected a folder name of letters, digits, _ and -")
+    d = need_repo().resolve()
+    known, hashes, seen, ready, results = load_known_secrets(), load_known_hashes(), set(), [], []
+    for item in items:
+        result = {"key": item.get("key") if isinstance(item, dict) else None, "path": None, "outcome": "invalid"}
+        results.append(result)
+        try:
+            if not isinstance(item, dict) or set(item) - BATCH_FIELDS or not all(isinstance(v, str) for v in item.values()):
+                raise ValueError("expected an object of strings: " + ", ".join(sorted(BATCH_FIELDS)))
+            if not {"title", "body", "key"} <= set(item):
+                raise ValueError("title, body and key are required")
+            if item["key"] in seen:
+                raise ValueError("the key is there twice")
+            render, day = note_text(**item)
+        except ValueError as e:
+            result["error"] = str(e)
+            continue
+        seen.add(item["key"])
+        text = render(day)
+        if "memory-use: allow" in text or scan_text(text, known, hashes):
+            result["outcome"] = "secret"
+            continue
+        ready.append((result, item, render, text))
+    with repository_operation_lock(d):
+        if repository_operation_in_progress(d):
+            raise ValueError("repository operation in progress")
+        there, changed = keyed_notes(d), []
+        for result, item, render, text in ready:
+            old = there.get(item["key"], [])
+            if len(old) > 1:
+                result["error"] = "more than one note has this key"
+                continue
+            if old:
+                path, before, untouched = old[0]
+                result["path"] = path.relative_to(d).as_posix()
+                if not untouched or result["path"].startswith("archive/"):
+                    result["outcome"] = "kept"
+                    continue
+                same = same_note(before, render, item.get("date"), text)
+                result["outcome"] = "unchanged" if same else "updated"
+                if not same and not dry_run:
+                    atomic_write_text(path, text)
+            else:
+                result["outcome"] = "created"
+                if not dry_run:
+                    result["path"] = new_note(d, text, folder)
+            if not dry_run:     # also what an earlier run wrote and did not get to commit
+                changed.append(result["path"])
+        commit_notes(d, changed, f"notes: add {len(changed)} inbox entries")
+    return results
 
 
 def forget_local(key: str, force: bool = False) -> dict:
@@ -3739,6 +3840,32 @@ def forget_local(key: str, force: bool = False) -> dict:
         if not commit_note(d, relative, "notes: remove a note"):
             raise ValueError(f"{relative} was removed, local commit failed")
         return note_result(d, relative, "removed")
+
+
+def forget_prefix(prefix: str, force: bool = False) -> list[dict]:
+    """Remove all notes whose key begins with this, and commit that locally. What somebody edited stays unless `force`."""
+    if not prefix.endswith("/"):
+        raise ValueError("expected a prefix that ends with /")
+    valid_key(prefix)
+    d = need_repo().resolve()
+    with repository_operation_lock(d):
+        if repository_operation_in_progress(d):
+            raise ValueError("repository operation in progress")
+        results, gone = [], []
+        for key, found in sorted(keyed_notes(d).items()):
+            if not key.startswith(prefix):
+                continue
+            for path, _, untouched in found:
+                relative = path.relative_to(d).as_posix()
+                results.append({"key": key, "path": relative, "outcome": "removed" if untouched or force else "kept"})
+                if untouched or force:
+                    gone.append(relative)
+        # What was never committed must be in the history before it goes.
+        commit_notes(d, gone, "notes: keep edits before removing notes")
+        for relative in gone:
+            (d / relative).unlink()
+        commit_notes(d, gone, f"notes: remove {len(gone)} notes")
+    return results
 
 
 def list_notes(root: Path, include_archive: bool = False) -> list[dict]:
@@ -3796,6 +3923,9 @@ def cmd_glossary(a) -> int:
 
 
 def cmd_forget(a) -> int:
+    if a.prefix is not None:
+        print(json.dumps(forget_prefix(a.prefix, a.force), ensure_ascii=False))
+        return 0
     print(json.dumps(forget_local(a.key, a.force), ensure_ascii=False))
     return 0
 
@@ -3807,6 +3937,15 @@ def cmd_recall(a) -> int:
 
 
 def cmd_note(a) -> int:
+    if a.batch:
+        try:
+            items = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+        except ValueError:
+            raise ValueError("expected a JSON list on standard input") from None
+        print(json.dumps(notes_local(items, a.folder, a.dry_run), ensure_ascii=False))
+        return 0
+    if a.folder or a.dry_run or a.title is None or a.body is None:
+        raise ValueError("expected --title and --body, or --batch (which --folder and --dry-run belong to)")
     print(json.dumps(note_local(a.title, a.body, a.source, a.date, a.until, a.key), ensure_ascii=False))
     return 0
 
@@ -4021,11 +4160,14 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("recall", help="find matching notes")
     s.add_argument("query"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_recall)
     s = sub.add_parser("note", help="commit one inbox note locally; with --key, saving again updates it")
-    s.add_argument("--title", required=True); s.add_argument("--body", required=True)
+    s.add_argument("--title"); s.add_argument("--body")
     s.add_argument("--source", help="where it comes from, one line")
     s.add_argument("--date", help="YYYY-MM-DD on which it was checked (default: today)")
     s.add_argument("--until", help="YYYY-MM-DD, the last day on which it is true")
     s.add_argument("--key", help="your name for this matter; the note keeps it when the user files it elsewhere")
+    s.add_argument("--batch", action="store_true", help="many notes: a JSON list of {title, body, key, source, date, until} on standard input")
+    s.add_argument("--folder", help="with --batch: put new ones into inbox/<folder>")
+    s.add_argument("--dry-run", action="store_true", help="with --batch: say what would happen, write nothing")
     s.set_defaults(fn=cmd_note)
     sub.add_parser("mcp", help="serve explicit note tools on stdio").set_defaults(fn=cmd_mcp)
     s = sub.add_parser("import", help="write recordings into notes, one file per day, from every source: "
@@ -4085,7 +4227,9 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("glossary", help="the concepts in glossary.md, with the articles they point at")
     s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_glossary)
     s = sub.add_parser("forget", help="remove a note that was saved with note --key; git history keeps the old text")
-    s.add_argument("--key", required=True); s.add_argument("--force", action="store_true", help="also when somebody edited it")
+    which = s.add_mutually_exclusive_group(required=True); which.add_argument("--key")
+    which.add_argument("--prefix", help="all notes whose key begins with this, such as import/2026-12-31/")
+    s.add_argument("--force", action="store_true", help="also when somebody edited it")
     s.set_defaults(fn=cmd_forget)
     s = sub.add_parser("search", help="ranked section search; glossary aliases expand each term")
     s.add_argument("terms", nargs="+"); s.add_argument("--limit", type=int, default=8); s.add_argument("--all", action="store_true", help="include archive/")
