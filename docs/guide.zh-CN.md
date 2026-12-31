@@ -14,6 +14,9 @@ curl -fsSL https://raw.githubusercontent.com/leeguooooo/memory-use/main/install.
 
 # 从零开始：用模板新建一个私有仓库
 curl -fsSL https://raw.githubusercontent.com/leeguooooo/memory-use/main/install.sh | sh -s -- --repo 你/notes --create
+
+# 只存在这台电脑：不用账号，内容不会传出去
+curl -fsSL https://raw.githubusercontent.com/leeguooooo/memory-use/main/install.sh | sh -s -- --local
 ```
 
 它会把 skill 链进 `~/.agents/skills`、`~/.claude/skills`（有 `~/.codex/skills` 也链），把 `memory-use` 命令放到 `~/.local/bin`，克隆笔记，启用提交前的密钥检查，打开自动同步。`memory-use doctor` 看状态。不在 GitHub 上也行：`--repo git@gitlab.com:你/notes.git`。
@@ -100,6 +103,10 @@ AI 用 `save` 提交，必须写明文件，所以同时开的几个会话不会
 
 **只推到绑定的私有仓库。** `save`、`sync` 和自动同步在推送之前，会先算出这次推送实际会去哪（`branch.pushRemote`、`remote.pushDefault`、每一个 `pushurl`、`insteadOf` 改写），只要有一个地址不是 `init` 时绑定的那个仓库就拒绝。在 GitHub 上还会通过 API 确认仓库**仍是私有**，并且和第一次核对时是同一个仓库 id（删掉重建、转移过的都不算）。凡是核对不了的情况——`gh` 没登录或登录的账号看不到这个仓库、离线、仓库变成了公开——一律不推：提交留在本地，`doctor` 和 `autosync status` 会说明原因。推送时显式写明核对过的 remote 和分支。其他平台（GitLab、自建、本地路径）只核对地址，`doctor` 会标明那里无法确认可见性。`save --no-push` 只提交、不推送。
 
+**只存在这台电脑。** `init --local` 把笔记建在 `~/.local/share/memory-use/notes`，是一个没有远端的 git 仓库。搜索、保存和密钥检查照常，没有后台同步，别处也没有备份。以后用 `init --repo 你/notes` 接上私有仓库。空仓库直接收下这些笔记。已经有笔记的仓库，原来的都保留，再加上这台电脑的；同名但内容不同的，这台电脑的那份另存为 `…-this-computer.md`。接之前的样子留在 `before-sync` 分支。中途失败就什么都不变。
+
+`memory-use status` 告诉你笔记在哪、有多少条、上次什么时候同步、卡在哪里。`--json` 给别的程序用：`mode` 是 `none`、`local` 或 `synced`，`waiting` 是还没进仓库的笔记数，`problem` 是 `login`、`offline`、`public`、`conflict`、`secret`、`target`、`busy`、`off`、`stopped`、`other` 或 null。这条命令不联网。
+
 ## 换电脑
 
 在旧电脑上：
@@ -119,7 +126,7 @@ memory-use migrate --push   # 先推上去
 
 | | |
 | --- | --- |
-| `~/.config/memory-use/config.json` | `{"repo": "你/notes", "dir": "~/github.com/notes"}`，由 `init` 写入 |
+| `~/.config/memory-use/config.json` | `{"repo": "你/notes", "dir": "~/github.com/notes"}`，由 `init` 写入；没有仓库而有 `"local": true` 表示只存在这台电脑 |
 | `MEMORY_USE_DIR` / `MEMORY_USE_REPO` | 覆盖仓库路径 / 仓库名 |
 | `~/.config/memory-use/known-secrets` | 要拦的真实密钥，一行一个，不进 git |
 | `MEMORY_USE_NO_UPDATE_CHECK=1` / `USE_NO_AUTOUPDATE=1` | 关掉每天一次的新版本提示 |

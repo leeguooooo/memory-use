@@ -14,6 +14,9 @@ curl -fsSL https://raw.githubusercontent.com/leeguooooo/memory-use/main/install.
 
 # starting fresh: creates a PRIVATE repo from the starter template
 curl -fsSL https://raw.githubusercontent.com/leeguooooo/memory-use/main/install.sh | sh -s -- --repo you/notes --create
+
+# only on this computer: no account, nothing leaves it
+curl -fsSL https://raw.githubusercontent.com/leeguooooo/memory-use/main/install.sh | sh -s -- --local
 ```
 
 This links the skill into `~/.agents/skills`, `~/.claude/skills` (and `~/.codex/skills`), puts `memory-use` on your PATH (`~/.local/bin`), clones the notes, enables the secret-scan pre-commit hook, and turns on autosync. `memory-use doctor` shows the state. Any git host works: `--repo git@gitlab.com:you/notes.git`.
@@ -125,6 +128,10 @@ All three commands share a lock for the checkout's Git operations, including sta
 
 **Pushes go only to the bound private repo.** Before `save`, `sync` or autosync pushes anything, memory-use works out where the push would really go (`branch.pushRemote`, `remote.pushDefault`, every `pushurl`, `insteadOf` rewrites) and refuses unless each URL is the repo `init` bound this computer to. On GitHub it also asks the API that the repo is still **private** and has the same id as when it was first verified (a deleted-and-recreated or transferred repo does not count). Anything it cannot verify — `gh` logged out or on an account that can't see the repo, offline, a public repo — means no push: the commit stays local and `doctor` / `autosync status` say why. The push then names the verified remote and branch explicitly. Other hosts (GitLab, self-hosted, local paths) get the URL check only; `doctor` says visibility is not verifiable there. `save --no-push` commits without pushing.
 
+**Only on this computer.** `init --local` starts the notes in `~/.local/share/memory-use/notes`, a git repo without a remote. Searching, saving and the secret check work as usual; there is no background sync and no copy anywhere else. `init --repo you/notes` connects a private repo later. An empty repo receives the notes. A repo that has notes keeps every one of them and gets yours added; where both have a different file of the same name, yours is saved next to it as `…-this-computer.md`. The branch `before-sync` keeps the notes as they were. If anything fails on the way, nothing has changed.
+
+`memory-use status` says where the notes are, how many there are, when they were last synced and what is in the way. `--json` is for other programs: `mode` is `none`, `local` or `synced`, `waiting` counts the notes that are not in the repo yet, and `problem` is `login`, `offline`, `public`, `conflict`, `secret`, `target`, `busy`, `off`, `stopped`, `other` or null. It never uses the network.
+
 ## Moving to a new computer
 
 On the old one:
@@ -144,7 +151,7 @@ The pre-commit hook (and `save`, and `check`) refuses anything that looks like a
 
 | | |
 | --- | --- |
-| `~/.config/memory-use/config.json` | `{"repo": "you/notes", "dir": "~/github.com/notes"}`, written by `init` |
+| `~/.config/memory-use/config.json` | `{"repo": "you/notes", "dir": "~/github.com/notes"}`, written by `init`; `"local": true` without a repo: only on this computer |
 | `MEMORY_USE_DIR` / `MEMORY_USE_REPO` | override the checkout path / repo |
 | `~/.config/memory-use/known-secrets` | literal secrets to catch, one per line, never committed |
 | `MEMORY_USE_NO_UPDATE_CHECK=1` / `USE_NO_AUTOUPDATE=1` | silence the once-a-day "new version" line |

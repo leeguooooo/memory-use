@@ -41,6 +41,8 @@ gh auth login  # 用于访问私有 GitHub 笔记仓库
 curl -fsSL https://raw.githubusercontent.com/leeguooooo/memory-use/main/install.sh | sh -s -- --repo 你/notes
 ```
 
+没有 GitHub 账号，或者先不想用：把最后的参数换成 `--local`，笔记只存在这台电脑。以后运行 `memory-use init --repo 你/notes` 接上私有仓库，已有的笔记会一起带过去。
+
 新建私有笔记仓库时加 `--create`。安装器会链接技能、启用密钥检查和定时同步；需要手动同步时加 `--no-autosync`。
 
 ## 使用

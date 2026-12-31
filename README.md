@@ -41,6 +41,8 @@ gh auth login  # for a private GitHub notes repo
 curl -fsSL https://raw.githubusercontent.com/leeguooooo/memory-use/main/install.sh | sh -s -- --repo you/notes
 ```
 
+No GitHub account, or not yet? `… | sh -s -- --local` keeps the notes only on this computer. `memory-use init --repo you/notes` connects a private repo later and brings them along.
+
 Add `--create` to start a new private notes repo. The installer links the skill, enables secret checks and schedules sync; add `--no-autosync` for manual sync.
 
 ## Use
