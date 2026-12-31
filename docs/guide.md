@@ -55,7 +55,9 @@ A fact that ends says so in the header line: `> Updated: 2026-12-30 · Until: 20
 | `notes --json [--all]` | `[{path, title, key, date, until, status, source, links, backlinks, aliases}]` |
 | `glossary --json` | `[{names, see}]` |
 | `note --title … --body … [--source …] [--date …] [--until …] [--key …]` | `{path, committed, outcome, commit}`, outcome `created`, `updated`, `unchanged` or `kept` |
+| `note --batch [--folder NAME] [--dry-run]`, with a JSON list of `{title, body, key, source, date, until, replaces}` on standard input | `[{key, path, outcome, error}]`, outcome as above, or `secret` or `invalid`; those are left out and the others are saved |
 | `forget --key … [--force]` | the same, outcome `removed`, `missing` or `kept` |
+| `forget --prefix import/2026-12-31/ [--force]` | `[{key, path, outcome}]` of all notes whose key begins with that. `replaces` names the path of a note whose place the new one takes: the old one is marked as deprecated and holds again after this |
 
 `status` is `current`, `stale` (review is overdue), `conflict` (declared in the note), `expired` or `superseded` (deprecated or in `archive/`). `note` and `forget` exit with 0 for every outcome, so read it: `kept` means that somebody edited or archived the note and nothing was changed. Both commit locally; autosync or `sync` pushes. The key stands in a comment at the end of the note and moves with it. Refer to a note by its key where it has one, because a path changes when the note is filed elsewhere.
 
