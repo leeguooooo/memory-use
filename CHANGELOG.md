@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- `init --local` starts notes only on this computer, without a GitHub account and without a git name. `init --repo` connects a private repo later: an empty one receives the notes, one that has notes keeps them all and gets yours added. If that fails, nothing has changed.
+- `status` and `status --json` say where the notes are, how many, when they were last synced and why not, without using the network.
+- `init --create` no longer stops when git has no name and email yet.
 - Fast recall: new installations give the hook 10 s in the hosts instead of 1. On a very busy computer starting a process alone can take that long, and Claude Code then refuses the command. An upgrade leaves your timeout as it is and tells you if it is short.
 - Search and recall answer whole questions. Chinese and Japanese have no spaces, so a sentence used to be looked up as one word and found nothing; now a term that no note contains is taken apart into known names, pairs of characters and words. In a made-up set of 36 questions in Chinese, English, Japanese and Spanish the right note is among the first three every time, before it was 12. A term that the notes contain is searched as before.
 - For other programs: `search --json` returns path, title, heading, line, score, date, status and the matching lines. `notes --json` lists every note with links, backlinks, glossary names, status and key, `glossary --json` the concepts with their articles.

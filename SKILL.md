@@ -36,6 +36,8 @@ python3 $M voice process <audio>         # optional (voice setup first): who sai
 
 ```bash
 python3 $M init --repo owner/notes            # clone an existing notes repo (or a git URL), hook, skill links, autosync
+python3 $M init --local                       # notes only on this computer, no account; a later init --repo connects a private repo and brings them along
+python3 $M status [--json]                    # where the notes are, how many, last sync, what is in the way (no network)
 python3 $M init --repo owner/notes --create   # no repo yet: create a private one from the starter template
 python3 $M autosync on|off|status|run         # background pull + push every 15 min (launchd / systemd / cron / schtasks)
 python3 $M migrate [--push]                   # on the OLD computer: what is not on GitHub yet + the line for the new one
@@ -44,7 +46,7 @@ python3 $M migrate [--push]                   # on the OLD computer: what is not
 - The notes repo is `$MEMORY_USE_DIR`, else `dir` in `~/.config/memory-use/config.json` (written by `init`), else `~/github.com/personal-memory`. `doctor` says which.
 - **Autosync commits only settled edits.** Once every change in the checkout has sat untouched for 2 hours and passes the secret scan, it commits them, then fetches, fast-forwards (or rebases local commits) and pushes. Newer edits may be another session's half-finished work, so they are left alone. `save` and `sync` use the same conservative sync rules. If it reports "left alone" or "needs a human", inspect the state and resolve with the owner of those edits; repeating `sync` will not stash them.
 - **New computer:** `curl -fsSL https://raw.githubusercontent.com/leeguooooo/memory-use/main/install.sh | sh -s -- --repo <owner>/<name>` (after `gh auth login` for a private repo), then follow the notes repo's own `setup-new-computer.md` for everything else. Before leaving the old one, run `migrate`: exit 1 means something would be lost.
-- If the user asks to set up memory and has no repo, offer `init --create` (it creates a **private** GitHub repo — ask first, it is outward-facing).
+- If the user asks to set up memory and has no repo, offer `init --local` (nothing leaves this computer) or `init --create` (it creates a **private** GitHub repo — ask first, it is outward-facing).
 
 ## Before work (recall)
 

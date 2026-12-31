@@ -41,6 +41,7 @@ KNOWN_SECRETS = Path(os.environ.get("MEMORY_USE_SECRETS", CONFIG_DIR / "known-se
 KNOWN_HASHES = Path(os.environ.get("MEMORY_USE_SECRET_HASHES", CONFIG_DIR / "known-secret-hashes"))
 SECRET_FOLDER = os.environ.get("MEMORY_USE_SECRET_FOLDER", "memory")
 BW_POINTER = re.compile(r"\bbw:([0-9a-fA-F-]{36})")
+LOCAL_NOTES = Path.home() / ".local" / "share" / "memory-use" / "notes"    # init --local
 SKIP_DIRS = {".git", "skill", "archive"}   # not searched / linted as notes (archive is searchable with --all)
 STALE_DAYS = 120
 README_MAX_LINES = 70
@@ -68,6 +69,11 @@ def repo_slug() -> str | None:
     return os.environ.get("MEMORY_USE_REPO") or load_config().get("repo")
 
 
+def only_here() -> bool:
+    """The notes were started with `init --local` and no repo was connected since."""
+    return bool(load_config().get("local")) and not repo_slug()
+
+
 def repo_dir() -> Path:
     env = os.environ.get("MEMORY_USE_DIR")
     if env:
@@ -87,7 +93,8 @@ def git(*args: str, cwd: Path | None = None, check: bool = True) -> subprocess.C
 def need_repo() -> Path:
     d = repo_dir()
     if not (d / ".git").exists():
-        sys.exit(f"memory repo not found at {d}. Set it up: memory_use.py init --repo <owner>/<name>  (add --create for a new one)")
+        sys.exit(f"memory repo not found at {d}. Set it up: memory_use.py init --local  (only on this computer), "
+                 "or init --repo <owner>/<name>  (add --create for a new one)")
     return d
 
 
@@ -1282,18 +1289,16 @@ def clone_repo(slug: str, d: Path) -> int:
     return subprocess.call(cmd)
 
 
-def create_from_template(slug: str, d: Path) -> None:
-    """A new private notes repo: the starter files from template/, one commit, pushed to GitHub."""
-    if not shutil.which("gh"):
-        sys.exit("creating the notes repo needs the GitHub CLI: install gh, run `gh auth login`, then retry")
+def start_from_template(slug: str, d: Path) -> None:
+    """The starter files from template/ as a new git repo with one commit, on this computer only."""
     tpl = TOOL_ROOT / "template"
     if not tpl.is_dir():
         sys.exit(f"template not found at {tpl}; reinstall memory-use")
-    shutil.copytree(tpl, d)
+    shutil.copytree(tpl, d, dirs_exist_ok=True)
     for f in d.rglob("*"):
         if f.is_file() and f.suffix in {".md", ""}:
             try:
-                f.write_text(f.read_text(encoding="utf-8").replace("{{REPO}}", slug).replace("{{INSTALL_URL}}", INSTALL_URL))
+                f.write_text(f.read_text(encoding="utf-8").replace("{{REPO}}", slug).replace("{{INSTALL_URL}}", INSTALL_URL), encoding="utf-8")
             except UnicodeDecodeError:
                 pass
     (d / ".githooks" / "pre-commit").chmod(0o755)
@@ -1301,6 +1306,23 @@ def create_from_template(slug: str, d: Path) -> None:
         r = git(*args, cwd=d, check=False)
         if r.returncode:
             sys.exit(f"git {' '.join(args)} failed: {r.stderr.strip()}")
+        if args[0] == "init":
+            ensure_author(d)
+
+
+def ensure_author(d: Path) -> None:
+    """git refuses to commit without a name and an email. Where the user never set them, this repo gets its own;
+    the user's git settings stay as they are."""
+    for key, value in (("user.name", "memory-use"), ("user.email", "memory-use@localhost")):
+        if not git("config", "--get", key, cwd=d, check=False).stdout.strip():
+            git("config", key, value, cwd=d)
+
+
+def create_from_template(slug: str, d: Path) -> None:
+    """A new private notes repo: the starter files, pushed to GitHub."""
+    if not shutil.which("gh"):
+        sys.exit("creating the notes repo needs the GitHub CLI: install gh, run `gh auth login`, then retry")
+    start_from_template(slug, d)
     r = subprocess.run(["gh", "repo", "create", slug, "--private", "--source", str(d), "--remote", "origin", "--push"],
                        capture_output=True, text=True)
     if r.returncode:
@@ -1416,8 +1438,162 @@ def hook_ok(d: Path) -> tuple[bool, str]:
     return good, f"secret-scan pre-commit hook: {hook.relative_to(d) if hook.exists() else '(none)'}"
 
 
+ANY_REPO = "<owner>/<name>"    # what setup-new-computer.md says while there is no repo yet
+AGENT_FILES = {"README.md", "AGENTS.md", "CLAUDE.md", "setup-new-computer.md"}   # at the top: about the notes, not notes
+
+
+def start_local(a) -> Path:
+    """Notes only on this computer: a git repo without a remote. What is set up already stays as it is."""
+    if repo_slug():
+        d = repo_dir()
+        if not (d / ".git").exists():
+            sys.exit(f"this computer already uses the notes repo {redact(repo_slug())}; get it with: memory_use.py init")
+        print(f"repo: {d} (already here)")
+        return d
+    d = repo_dir()
+    if not (d / ".git").exists():
+        d = Path(a.dir).expanduser().resolve() if a.dir else (
+            Path(os.environ["MEMORY_USE_DIR"]).expanduser() if os.environ.get("MEMORY_USE_DIR") else LOCAL_NOTES)
+    if (d / ".git").exists():
+        print(f"repo: {d} (already here)")
+        if git("remote", cwd=d).stdout.strip():
+            save_config(dir=str(d))    # somebody set this up by hand; it is not only here
+            return d
+        ensure_author(d)
+    elif d.exists() and any(d.iterdir()):
+        sys.exit(f"{d} exists, is not a git repo and is not empty; pick another --dir")
+    else:
+        start_from_template(ANY_REPO, d)
+        print(f"started notes on this computer: {d}")
+    save_config(dir=str(d), local=True)
+    return d
+
+
+def commit_all(d: Path, message: str) -> None:
+    """Everything in the folder, after the secret check. Only for when the user asks to sync this folder."""
+    names = (git("diff", "--name-only", "-z", "HEAD", cwd=d).stdout + "\0"
+             + git("ls-files", "-o", "--exclude-standard", "-z", cwd=d).stdout).split("\0")
+    paths = [d / n for n in names if n]
+    if not paths:
+        return
+    found = scan_paths([p for p in paths if p.exists()])
+    if found:
+        sys.exit("possible secrets, nothing was synced:\n" + "\n".join("  " + f for f in found))
+    git("add", "-A", cwd=d)
+    c = git("commit", "-q", "-m", message, cwd=d, check=False)
+    if c.returncode:
+        sys.exit(f"commit failed, nothing was synced: {(c.stderr or c.stdout).strip()}")
+
+
+def tree(d: Path, commit: str) -> dict[str, tuple[str, str]]:
+    """path -> (mode, blob) of a commit."""
+    rows = [r for r in git("ls-tree", "-r", "-z", commit, cwd=d).stdout.split("\0") if r]
+    return {r.split("\t", 1)[1]: (r.split()[0], r.split()[2]) for r in rows}
+
+
+def carry_over(d: Path, old: str) -> None:
+    """Add the notes of commit `old` to the branch that is checked out now, as one commit. Nothing there is replaced:
+    a note that differs is put next to it, and an untouched starter file only goes where the repo has no notes yet."""
+    start = git("rev-list", "--max-parents=0", old, cwd=d).stdout.split()[-1]
+    starter, mine, theirs = tree(d, start), tree(d, old), tree(d, "HEAD")
+    in_use = any(p.endswith(".md") and p != "README.md" for p in theirs)
+    for path, (mode, blob) in mine.items():
+        to = path
+        if starter.get(path) == (mode, blob):
+            if in_use or path in theirs:
+                continue
+        elif path in theirs:
+            if theirs[path][1] == blob:
+                continue
+            p, n = Path(path), 1
+            while to in theirs or to in mine:
+                to = p.with_name(f"{p.stem}-this-computer{'' if n == 1 else f'-{n}'}{p.suffix}").as_posix()
+                n += 1
+        git("update-index", "--add", "--cacheinfo", f"{mode},{blob},{to}", cwd=d)
+    git("checkout-index", "-q", "-a", "-f", cwd=d)
+    if git("diff", "--cached", "--quiet", cwd=d, check=False).returncode:
+        c = git("commit", "-q", "-m", "add the notes from this computer", cwd=d, check=False)
+        if c.returncode:
+            raise ValueError(f"commit failed: {(c.stderr or c.stdout).strip()}")
+
+
+def connect_local(slug: str, d: Path) -> None:
+    """Notes that were only here get a repo: an empty one receives them, one with notes keeps its own and gets these
+    added. If anything fails, the folder and the settings are as before."""
+    identity = repo_identity(slug) if is_url(slug) else "github.com/" + slug.lower()
+    if identity.startswith("github.com/"):
+        slug_there = identity.split("/", 1)[1]
+        info = github_repo(slug_there)
+        if info is None:
+            sys.exit(f"could not look at github.com/{slug_there}: gh is missing or logged out, the account cannot see it, or offline")
+        if info.get("private") is not True:
+            sys.exit(f"github.com/{slug_there} is public; notes only go to a private repo")
+    url = os.path.expanduser(slug) if is_url(slug) else f"https://github.com/{slug}.git"
+    config = CONFIG.read_text(encoding="utf-8")
+    with repository_operation_lock(d):
+        if repository_operation_in_progress(d):
+            sys.exit("a rebase/merge is in progress in the notes; finish it first")
+        if git("remote", cwd=d).stdout.strip():
+            sys.exit(f"{d} already has a remote; run `git remote -v` there")
+        commit_all(d, "notes before connecting a repo")
+        old = git("rev-parse", "HEAD", cwd=d).stdout.strip()
+        here = git("symbolic-ref", "--short", "HEAD", cwd=d).stdout.strip()
+        moved = False
+        try:
+            git("remote", "add", "origin", url, cwd=d)
+            if url.startswith("https://github.com/") and shutil.which("gh"):
+                # gh's login for this repo only; the user's own git settings are not touched
+                key = "credential.https://github.com.helper"
+                git("config", "--add", key, "", cwd=d)
+                git("config", "--add", key, f"!{shlex.quote(shutil.which('gh'))} auth git-credential", cwd=d)
+            env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+            r = subprocess.run(["git", "ls-remote", "--symref", "origin"], cwd=d, env=env, capture_output=True,
+                               text=True, encoding="utf-8", errors="replace")
+            if r.returncode:
+                raise ValueError(redact((r.stderr.strip().splitlines() or ["cannot reach the repo"])[-1]))
+            heads = re.findall(r"^[0-9a-f]+\trefs/heads/(.+)$", r.stdout, re.M)
+            if heads:
+                named = re.search(r"^ref: refs/heads/(.+)\tHEAD$", r.stdout, re.M)
+                branch = named[1] if named and named[1] in heads else heads[0]
+                git("fetch", "-q", "origin", cwd=d)
+                git("branch", "-f", "before-sync", old, cwd=d)
+                moved = True
+                git("checkout", "-q", "-B", branch, "--track", f"origin/{branch}", cwd=d)
+                if not (d / ".githooks" / "pre-commit").exists():
+                    git("config", "--unset", "core.hooksPath", cwd=d, check=False)    # enable_hook then keeps it out of their repo
+                carry_over(d, old)
+            else:
+                guide = d / "setup-new-computer.md"
+                if guide.is_file() and ANY_REPO in guide.read_text(encoding="utf-8"):
+                    guide.write_text(guide.read_text(encoding="utf-8").replace(ANY_REPO, redact(slug)), encoding="utf-8")
+                    git("commit", "-q", "-m", "name the notes repo", "--", guide.name, cwd=d)
+                    moved = True
+                git("config", f"branch.{here}.remote", "origin", cwd=d)
+                git("config", f"branch.{here}.merge", f"refs/heads/{here}", cwd=d)
+            save_config(repo=slug, dir=str(d), local=False)
+            ok, problem = safe_push(d)
+            if not ok:
+                raise ValueError(problem or "push failed")
+        except (OSError, ValueError, subprocess.CalledProcessError) as e:
+            why = (e.stderr or "").strip() if isinstance(e, subprocess.CalledProcessError) else str(e)
+            if moved:
+                git("checkout", "-q", "-f", "-B", here, old, cwd=d, check=False)
+                enable_hook(d)
+            git("remote", "remove", "origin", cwd=d, check=False)
+            git("config", "--unset-all", "credential.https://github.com.helper", cwd=d, check=False)
+            CONFIG.write_text(config, encoding="utf-8")
+            sys.exit(f"not connected, the notes are still only on this computer: {redact(why)}")
+    print(f"connected: {redact(slug)}")
+
+
 def cmd_init(a) -> int:
     """Set up (or re-check) the notes repo on this computer: clone or create, remember it, hook, skill, autosync."""
+    if a.local:
+        if a.repo or a.create:
+            sys.exit("--local keeps the notes on this computer; leave out --repo and --create")
+        return finish_init(a, start_local(a))
+    if only_here() and not a.repo:
+        return finish_init(a, need_repo())
     cfg = load_config()
     slug = a.repo or repo_slug()
     if slug and "/" not in slug and not is_url(slug):
@@ -1427,6 +1603,16 @@ def cmd_init(a) -> int:
         if not login:
             sys.exit("init needs --repo owner/name (or `gh auth login` first, then <you>/personal-memory is used)")
         slug = f"{login}/{DEFAULT_NAME}"
+    if only_here() and (repo_dir() / ".git").exists():
+        d = repo_dir()
+        if a.dir and Path(a.dir).expanduser().resolve() != d.resolve():
+            sys.exit(f"the notes are in {d}; leave out --dir to sync them")
+        if a.create and not is_url(slug) and not remote_exists(slug):
+            r = subprocess.run(["gh", "repo", "create", slug, "--private"], capture_output=True, text=True) if shutil.which("gh") else None
+            if r is None or r.returncode:
+                sys.exit("gh repo create failed: " + (r.stderr.strip() if r else "install gh and run `gh auth login`"))
+        connect_local(slug, d)
+        return finish_init(a, d)
     if a.dir:
         d = Path(a.dir).expanduser().resolve()
     elif os.environ.get("MEMORY_USE_DIR"):
@@ -1455,6 +1641,11 @@ def cmd_init(a) -> int:
             print(f"WARNING: github.com/{slug} is public — memory-use will not push notes to it until it is private")
         if info and str(info.get("full_name", "")).lower() == slug.lower():
             save_config(repo_ids={**load_config().get("repo_ids", {}), slug.lower(): info["id"]})
+    return finish_init(a, d)
+
+
+def finish_init(a, d: Path) -> int:
+    """What every kind of setup ends with: secret check, skill, background sync, and a look at the result."""
     print("hook: " + enable_hook(d))
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     if not KNOWN_SECRETS.exists():
@@ -1464,6 +1655,8 @@ def cmd_init(a) -> int:
     except OSError:
         pass
     ensure_skill_links()
+    if only_here():
+        a.no_autosync = True    # nowhere to sync to
     if not a.no_autosync:
         if autosync_enable(a.every) is False:
             a.no_autosync = True
@@ -1665,6 +1858,8 @@ def _autosync_locked(d: Path) -> tuple[bool, str]:
     problem = commit_settled_edits(d)
     if problem:
         return False, problem
+    if only_here():
+        return True, "saved on this computer; no repo to sync with"
     if git("rev-parse", "--abbrev-ref", "@{u}", cwd=d, check=False).returncode:
         return False, "skipped: current branch has no upstream"
     branch = git("symbolic-ref", "--short", "HEAD", cwd=d).stdout.strip()
@@ -1716,7 +1911,9 @@ def autosync_run() -> int:
         ok, msg = autosync_once(d)
     now = dt.datetime.now().astimezone().isoformat(timespec="seconds")
     STATE_DIR.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(STATE_FILE, json.dumps({"at": now, "ok": ok, "result": msg, "repo": str(d)}, ensure_ascii=False) + "\n")
+    before = autosync_state()
+    last_ok = now if ok else (before.get("at") if before.get("ok") else before.get("last_ok")) if before.get("repo") == str(d) else None
+    atomic_write_text(STATE_FILE, json.dumps({"at": now, "ok": ok, "result": msg, "repo": str(d), "last_ok": last_ok}, ensure_ascii=False) + "\n")
     print(f"{now} {'ok' if ok else 'WARN'} {msg}")
     return 0 if ok else 1
 
@@ -1750,7 +1947,8 @@ def cmd_doctor(_a) -> int:
         print(("OK   " if good else ("WARN " if warn else "--   ")) + msg)
     print(f"memory-use {VERSION} ({TOOL_ROOT})")
     slug = repo_slug()
-    line(bool(slug), f"notes repo: {slug or '(not configured — run init)'}; config {CONFIG}")
+    here = only_here()
+    line(bool(slug) or here, f"notes repo: {slug or ('only on this computer (init --repo connects one)' if here else '(not configured — run init)')}; config {CONFIG}")
     line((d / ".git").exists(), f"checkout at {d}")
     try:
         session_store(strict=True)
@@ -1758,17 +1956,19 @@ def cmd_doctor(_a) -> int:
     except (OSError, ValueError):
         line(False, f"hook state unreadable: {STATE_DIR / 'nudged.json'} — preserved; inspect it before moving it aside")
     if not (d / ".git").exists():
-        print("     run: memory_use.py init --repo <owner>/<name>")
+        print("     run: memory_use.py init --local  or  init --repo <owner>/<name>")
         return 1
-    git("fetch", "-q", "origin", check=False)
+    if not here:
+        git("fetch", "-q", "origin", check=False)
     st = git("status", "-sb").stdout.splitlines()
     head = st[0] if st else ""
     line("behind" not in head and "ahead" not in head, f"branch: {head.lstrip('# ')}")
     dirty = [l for l in st[1:] if l.strip()]
     line(not dirty, f"uncommitted changes: {len(dirty)}" + ("" if not dirty else " (may belong to another session)"))
     line(*hook_ok(d))
-    _r, _b, problem, verified = push_preflight(d)
-    line(not problem, "push target: " + (verified or problem))
+    if not here:
+        _r, _b, problem, verified = push_preflight(d)
+        line(not problem, "push target: " + (verified or problem))
     plugin = claude_plugin()
     for link in skill_links():
         if plugin and link == claude_skill_link():
@@ -1783,7 +1983,7 @@ def cmd_doctor(_a) -> int:
     line(auto, "autosync: " + ("on" if auto else "off (memory_use.py autosync on)")
          + (f"; last run {stt.get('at')} {'ok' if stt.get('ok') else 'WARN'} {stt.get('result')}" if stt else ""),
          warn=not getattr(_a, "no_autosync", False))
-    problem = autosync_problem(stt)
+    problem = None if here else autosync_problem(stt)
     if problem:
         line(False, problem)
     missing = autosync_missing_paths()
@@ -1798,12 +1998,78 @@ def cmd_doctor(_a) -> int:
     return 0 if ok else 1
 
 
+def sync_trouble(result: str) -> str:
+    """One word for why a sync did not work, for programs that say it in the user's language."""
+    r = result.lower()
+    for word, pattern in (("public", r"is public"), ("secret", r"look like secrets"), ("conflict", r"rebase conflicts|rebase/merge is in progress|diverged|fast-forward blocked"),
+                          ("login", r"authentication failed|could not read username|permission denied|gh missing or logged out|not found|403"),
+                          ("offline", r"could not resolve|timed out|network|unable to access|offline"),
+                          ("busy", r"owns this checkout"), ("target", r"not the notes repo|different repository|renamed or transferred|no upstream")):
+        if re.search(pattern, r):
+            return word
+    return "other"
+
+
+def notes_status() -> dict:
+    """Where the notes are, how many, and how the sync stands. Reads only this computer, never the network."""
+    d = repo_dir()
+    out = {"version": VERSION, "dir": str(d), "mode": "none", "repo": None, "notes": 0,
+           "last_sync": None, "waiting": 0, "problem": None, "detail": None}
+    if not (d / ".git").exists():
+        out["repo"] = redact(repo_slug()) if repo_slug() else None
+        return out
+    out["notes"] = sum(1 for n in list_notes(d) if n["path"] not in AGENT_FILES)
+    remotes = git("remote", cwd=d, check=False).stdout.split()
+    if only_here() or not (repo_slug() or remotes):
+        out["mode"] = "local"
+        return out
+    url = git("remote", "get-url", remotes[0], cwd=d, check=False).stdout.strip() if remotes else ""
+    out.update(mode="synced", repo=redact(repo_slug() or url))
+    changed = set(git("diff", "--name-only", "-z", "@{u}", cwd=d, check=False).stdout.split("\0"))
+    changed |= set(git("ls-files", "-o", "--exclude-standard", "-z", cwd=d, check=False).stdout.split("\0"))
+    out["waiting"] = sum(1 for n in changed if n.endswith(".md"))
+    state = autosync_state()
+    if state and Path(str(state.get("repo", ""))) == d:
+        if state.get("ok"):
+            out["last_sync"] = state.get("at")
+        else:
+            out.update(last_sync=state.get("last_ok"), problem=sync_trouble(str(state.get("result"))), detail=state.get("result"))
+    if not out["problem"]:
+        if not autosync_installed():
+            out["problem"] = "off"
+        elif autosync_problem(state):
+            out.update(problem="stopped", detail=autosync_problem(state))
+    return out
+
+
+def cmd_status(a) -> int:
+    st = notes_status()
+    if a.json:
+        print(json.dumps(st, ensure_ascii=False))
+        return 0
+    if st["mode"] == "none":
+        print("no notes on this computer yet: memory_use.py init --local  or  init --repo <owner>/<name>")
+        return 1
+    print(f"{st['notes']} notes in {st['dir']}")
+    if st["mode"] == "local":
+        print("only on this computer; init --repo <owner>/<name> syncs them to a private repo")
+    else:
+        print(f"synced with {st['repo']}; last sync {st['last_sync'] or 'never'}; {st['waiting']} waiting")
+        if st["problem"]:
+            print(f"problem: {st['detail'] or 'background sync is off (autosync on)'}")
+    return 0
+
+
 def cmd_migrate(a) -> int:
     """Run on the computer you are leaving: what would be lost, and the one line for the new one."""
     d = need_repo()
     slug = repo_slug() or "<owner>/<name>"
     risky = []
     print(f"# moving {slug} to another computer\n")
+    if only_here():
+        print(f"## would be lost\n  - every note: they are only in {d}. Connect a private repo first: "
+              "memory_use.py init --repo <owner>/<name>, or copy that folder")
+        return 1
     git("fetch", "-q", "origin", check=False)
     if a.push:
         ok, msg = autosync_once(d)
@@ -3740,7 +4006,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("init", help="set up the notes repo on this computer: clone (or --create), hook, skill links, autosync")
     s.add_argument("--repo", help="owner/name on GitHub (default: <gh user>/personal-memory)")
-    s.add_argument("--dir", help="where to keep the checkout (default ~/github.com/<name>)")
+    s.add_argument("--local", action="store_true", help="start notes only on this computer, no account needed; init --repo connects a private repo later")
+    s.add_argument("--dir", help="where to keep the checkout (default ~/github.com/<name>; with --local ~/.local/share/memory-use/notes)")
     s.add_argument("--create", action="store_true", help="create a new private repo from the starter template if it does not exist")
     s.add_argument("--no-autosync", action="store_true"); s.add_argument("--every", type=int, default=15, help="autosync interval, minutes")
     s.add_argument("--yes", action="store_true", help="noninteractive setup with explicit --repo and --create")
@@ -3785,6 +4052,8 @@ def main(argv: list[str] | None = None) -> int:
     vs.add_parser("people", help="people and their voiceprints")
     vs.add_parser("tasks", help="open tasks from recordings")
     s.set_defaults(fn=cmd_voice)
+    s = sub.add_parser("status", help="where the notes are, how many, and how the sync stands; never uses the network")
+    s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_status)
     sub.add_parser("path", help="print the repo path").set_defaults(fn=cmd_path)
     sub.add_parser("clone", help="clone the configured repo if missing").set_defaults(fn=cmd_clone)
     sub.add_parser("doctor", help="check config, repo, sync state, hook, skill install, autosync").set_defaults(fn=cmd_doctor)
@@ -3858,8 +4127,8 @@ def main(argv: list[str] | None = None) -> int:
         argv, cmd = argv[:i], argv[i + 1:]
     a = p.parse_args(argv)
     if a.cmd == "init" and a.yes:
-        if not a.repo:
-            p.error("init --yes requires --repo")
+        if not a.repo and not a.local:
+            p.error("init --yes requires --repo or --local")
         os.environ.update(GIT_TERMINAL_PROMPT="0", GH_PROMPT_DISABLED="1")
     if a.cmd not in ("fast", "upgrade", "autosync", "hook", "mcp", "recall", "note", "forget") and not getattr(a, "json", False):
         update_notice()

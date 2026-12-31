@@ -2,7 +2,7 @@
 # Install memory-use: the skill for Claude Code / Codex, a `memory-use` command, and optionally your notes repo.
 #   curl -fsSL https://raw.githubusercontent.com/leeguooooo/memory-use/main/install.sh | sh
 #   curl -fsSL https://raw.githubusercontent.com/leeguooooo/memory-use/main/install.sh | sh -s -- --repo owner/notes
-# Any arguments are passed to `memory_use.py init` (--repo, --dir, --create, --no-autosync, --every N).
+# Any arguments are passed to `memory_use.py init` (--local, --repo, --dir, --create, --no-autosync, --every N).
 # Re-run to update. Needs git and python3; a private notes repo also needs `gh auth login` first.
 set -eu
 command -v git >/dev/null 2>&1 || { echo "error: git is required" >&2; exit 1; }
@@ -50,7 +50,8 @@ elif python3 "$ROOT/scripts/memory_use.py" path >/dev/null 2>&1 && [ -d "$(pytho
   python3 "$ROOT/scripts/memory_use.py" doctor || true
 else
   echo
-  echo "Skill installed. Now connect your notes repo:"
+  echo "Skill installed. Now start your notes:"
+  echo "  memory-use init --local                              # only on this computer, no account needed"
   echo "  memory-use init --repo <owner>/<name>            # an existing repo (clone + hook + autosync)"
   echo "  memory-use init --repo <owner>/<name> --create   # a new private repo from the starter template"
 fi
