@@ -100,8 +100,12 @@ def need_repo() -> Path:
 
 def md_files(root: Path, include_archive: bool = False) -> list[Path]:
     skip = SKIP_DIRS - ({"archive"} if include_archive else set())
-    return sorted(p for p in root.rglob("*.md")
-                  if p.is_file() and not (set(p.relative_to(root).parts) & skip))
+    found = []
+    # Never into .git: git tidies up there in the background, and a folder that goes meanwhile must not stop us.
+    for at, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in skip]
+        found += [p for p in (Path(at) / f for f in files if f.endswith(".md") and f not in skip) if p.is_file()]
+    return sorted(found)
 
 
 def sections(root: Path) -> list[tuple[str, str]]:
