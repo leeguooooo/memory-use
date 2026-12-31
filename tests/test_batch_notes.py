@@ -81,6 +81,22 @@ class BatchNotes(local.LocalNotes):
         self.assertEqual([r["outcome"] for r in self.forget("import/one/", "--force")], ["removed"])
         self.assertIn("My own line.", self.git("log", "-p"))    # in the history before it went
 
+    def test_one_takes_the_place_of_another_and_gives_it_back(self):
+        mine, keyed = self.note("Tap", "Turns left."), self.note("Lamp", "On the desk.", "lamp")
+        before = {p: (self.notes / p).read_text() for p in (mine, keyed)}
+        got = self.batch([{"title": "Tap", "body": "Turns right.", "key": "import/one/tap", "replaces": mine},
+                          {"title": "Lamp", "body": "On the shelf.", "key": "import/one/lamp", "replaces": keyed},
+                          {"title": "Gone", "body": "x", "key": "import/one/gone", "replaces": "../outside.md"}])
+        self.assertEqual([r["outcome"] for r in got], ["created", "created", "invalid"])
+        state = {n["path"]: n["status"] for n in json.loads(self.run_cmd("notes", "--json")[1])}
+        self.assertEqual([state[mine], state[keyed], state[got[0]["path"]]], ["superseded", "superseded", "current"])
+        self.assertIn("Turns left.", (self.notes / mine).read_text())
+        # Still as the tool wrote it, so its program can go on with it.
+        self.assertEqual(self.batch([{"title": "Lamp", "body": "On the desk.", "key": "lamp"}], "--dry-run")[0]["outcome"] != "kept", True)
+        self.forget("import/one/")
+        self.assertEqual({p: (self.notes / p).read_text() for p in before}, before)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
     def test_notes_of_the_user_are_never_taken_along(self):
         self.note("Mine", "Made by hand.")
         self.note("Other", "With a key.", "import-other")

@@ -3197,6 +3197,8 @@ UNTIL = re.compile(r"(?:^>\s*|·\s*)(?:有效至|Until|Valid until)[：:]\s*(\d{
 SOURCE = re.compile(r"^>\s*(?:来源|Source)[：:]\s*(.+)$", re.I)
 # Written by `note --key`: the key finds the note again wherever it was moved, the sum tells whether somebody edited it.
 KEY_MARK = re.compile(r"^<!-- memory-use key=(\S+) sum=([0-9a-f]{16}) -->\s*$")
+# Written into a note that another one takes the place of. It goes again when that one is taken back.
+REPLACED = re.compile(r"^> 状态：已废弃，见 .* <!-- memory-use by=(\S+) -->\s*$")
 KEY = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._:/@+]|-(?!-)){0,199}")
 DEPRECATED = re.compile(r"已废弃|deprecated\b|obsolete\b", re.I)
 
@@ -3225,7 +3227,7 @@ def expired(text: str) -> bool:
 
 def key_sum(text: str) -> str:
     """Checksum of a note without its own mark; line ends and trailing space do not count as an edit."""
-    lines = [line.rstrip() for line in text.splitlines() if not KEY_MARK.match(line)]
+    lines = [line.rstrip() for line in text.splitlines() if not KEY_MARK.match(line) and not REPLACED.match(line)]
     return hashlib.sha256("\n".join(lines).strip().encode()).hexdigest()[:16]
 
 
@@ -3737,7 +3739,7 @@ def note_local(title: str, body: str, source: str | None = None, date: str | Non
     return result
 
 
-BATCH_FIELDS = {"title", "body", "source", "date", "until", "key"}
+BATCH_FIELDS = {"title", "body", "source", "date", "until", "key", "replaces"}
 COMMIT_AT_ONCE = 200    # paths go on a command line, which Windows keeps short
 
 
@@ -3752,6 +3754,14 @@ def keyed_notes(root: Path) -> dict[str, list[tuple[Path, str, bool]]]:
         if mark:
             found.setdefault(mark[0], []).append((path, text, mark[1]))
     return found
+
+
+def mark_replaced(path: Path, by: str, key: str) -> None:
+    """Say at the top of a note that another one takes its place. Its text stays, and search puts it last."""
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    at = next((i for i, line in enumerate(lines[:7]) if line.startswith("# ")), -1) + 1
+    lines.insert(at, f"> 状态：已废弃，见 {by} <!-- memory-use by={key} -->\n")
+    atomic_write_text(path, "".join(lines))
 
 
 def commit_notes(d: Path, paths: list[str], message: str) -> None:
@@ -3773,6 +3783,7 @@ def notes_local(items: list, folder: str | None = None, dry_run: bool = False) -
         raise ValueError("expected a folder name of letters, digits, _ and -")
     d = need_repo().resolve()
     known, hashes, seen, ready, results = load_known_secrets(), load_known_hashes(), set(), [], []
+    files = {p.relative_to(d).as_posix() for p in md_files(d) if not p.is_symlink()}
     for item in items:
         result = {"key": item.get("key") if isinstance(item, dict) else None, "path": None, "outcome": "invalid"}
         results.append(result)
@@ -3783,7 +3794,9 @@ def notes_local(items: list, folder: str | None = None, dry_run: bool = False) -
                 raise ValueError("title, body and key are required")
             if item["key"] in seen:
                 raise ValueError("the key is there twice")
-            render, day = note_text(**item)
+            if "replaces" in item and item["replaces"] not in files:
+                raise ValueError("there is no such note to replace")
+            render, day = note_text(**{k: v for k, v in item.items() if k != "replaces"})
         except ValueError as e:
             result["error"] = str(e)
             continue
@@ -3816,9 +3829,12 @@ def notes_local(items: list, folder: str | None = None, dry_run: bool = False) -
                 result["outcome"] = "created"
                 if not dry_run:
                     result["path"] = new_note(d, text, folder)
+                    if "replaces" in item:
+                        mark_replaced(d / item["replaces"], result["path"], item["key"])
+                        changed.append(item["replaces"])
             if not dry_run:     # also what an earlier run wrote and did not get to commit
                 changed.append(result["path"])
-        commit_notes(d, changed, f"notes: add {len(changed)} inbox entries")
+        commit_notes(d, list(dict.fromkeys(changed)), f"notes: add {sum(r['outcome'] == 'created' for r in results)} inbox entries")
     return results
 
 
@@ -3868,7 +3884,16 @@ def forget_prefix(prefix: str, force: bool = False) -> list[dict]:
         commit_notes(d, gone, "notes: keep edits before removing notes")
         for relative in gone:
             (d / relative).unlink()
-        commit_notes(d, gone, f"notes: remove {len(gone)} notes")
+        keys, back = {r["key"] for r in results if r["outcome"] == "removed"}, []
+        for path in md_files(d, include_archive=True):      # what they took the place of holds again
+            if path.is_symlink():
+                continue
+            lines = path.read_text(encoding="utf-8", errors="surrogateescape").splitlines(keepends=True)
+            left = [line for line in lines if not ((m := REPLACED.match(line)) and m[1] in keys)]
+            if len(left) != len(lines):
+                path.write_text("".join(left), encoding="utf-8", errors="surrogateescape")
+                back.append(path.relative_to(d).as_posix())
+        commit_notes(d, gone + back, f"notes: remove {len(gone)} notes")
     return results
 
 
