@@ -101,6 +101,12 @@ memory-use import wetype --auto on        # also import before every autosync ru
 
 Only recordings whose summary has finished are imported; the rest wait for the next run. WeType keeps a recording's start time only until its summary is ready, so the import remembers start times it sees (`~/.local/state/memory-use/wetype-starts.json`); with `--auto on` it runs often enough to catch most. Without one, the note says the recording time is unknown and shows when the summary was made. A time is not moved once written. A day file you edit by hand is kept and reported; delete it to regenerate. `--since YYYY-MM-DD` limits the days. The source is WeType's local cache in `~/Library/Application Support/WeType/VoiceRecorderSessions` (macOS), a private format that a WeType update may change.
 
+**New day notes stay on this computer.** They are in the notes folder and search finds them, but git leaves them alone, so they are not synced. `memory-use recordings sync on` commits them with the rest. Where recordings were synced before this choice existed, that goes on until you run `recordings sync off`: they then leave the repo and stay on this computer, but the repo's history still has them, and another computer that syncs drops its copy.
+
+**Leaving one out.** `memory-use recordings` lists them with their ids. `recordings skip <id>` takes one out of the day note and never brings it in again; `unskip` undoes that. WeType's own copy is not touched, and if the notes are synced, the repo's history keeps what was there.
+
+**For other programs.** `recordings --json [--since YYYY-MM-DD]` gives every finished recording, newest first, also before there are any notes: `id`, `version` (changes with the title or text), `title`, `at`, `exact` (false: only the time of the summary is known), `seconds`, `place` (null, as no source tells it), `source` (`app`, `name`; `made` is `ai`: a summary of a transcript), `text`, `people`, `tasks` and `decisions` (own recordings only, WeType does not mark them), `note` (the day file that has it) and `skipped`. `waiting` counts those not finished or not readable, `synced` says whether day notes are committed.
+
 ### Voice (optional)
 
 `memory-use voice` recognises who is speaking in your own recordings and writes them into the same day notes. It needs its own environment, made once with `memory-use voice setup` (sherpa-onnx and Mandarin models, about 300 MB, in `~/.local/share/memory-use/voice`); the core tool stays standard-library only.

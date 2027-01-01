@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- `recordings --json` lists the finished recordings for other programs, with time, place if known, source, text, people, tasks and decisions. `recordings skip <id>` leaves one out for good and takes it out of the day note.
+- Day notes of recordings now stay on this computer unless you run `recordings sync on`. Where they were synced already, that goes on until you turn it off.
 - For other programs: `note --batch` saves many notes from a JSON list at once, and `--dry-run` says beforehand what would happen, including which ones look like secrets. `forget --prefix` takes a whole batch back; notes that somebody edited stay.
 - `init --local` starts notes only on this computer, without a GitHub account and without a git name. `init --repo` connects a private repo later: an empty one receives the notes, one that has notes keeps them all and gets yours added. If that fails, nothing has changed. Tested with local git repos only: connecting a real private repo on GitHub, and Windows, are not tried yet.
 - `status` and `status --json` say where the notes are, how many, when they were last synced and why not, without using the network.

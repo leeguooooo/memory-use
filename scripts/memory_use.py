@@ -3468,11 +3468,11 @@ def cmd_new(a) -> int:
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
         sys.exit("section name: lowercase letters, digits, dashes")
     sec = d / name
-    if sec.exists():
+    if sec.exists() and not getattr(a, "adopt", False):
         sys.exit(f"section already exists: {name}")
     today = dt.date.today().isoformat()
     zh = bool(CJK.search((d / "README.md").read_text(encoding="utf-8") if (d / "README.md").exists() else "")) or bool(CJK.search(a.title + a.desc))
-    sec.mkdir()
+    sec.mkdir(exist_ok=True)
     if zh:
         (sec / "README.md").write_text(
             f"# {a.title} 专栏\n\n{a.desc}。最后更新：{today}。\n\n## 关键事实\n\n| 项目 | 内容 |\n|---|---|\n\n"
@@ -3985,6 +3985,60 @@ WETYPE_STARTS = STATE_DIR / "wetype-starts.json"
 VOICE_DIR = Path(os.environ.get("MEMORY_USE_VOICE_DIR", Path.home() / ".local" / "share" / "memory-use" / "voice"))
 
 
+RECORDINGS_SKIPPED = STATE_DIR / "recordings-skipped.json"
+LOCAL_RECORDINGS = "/recordings/"
+
+
+def skipped_recordings() -> set[str]:
+    try:
+        ids = json.loads(RECORDINGS_SKIPPED.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    return {i for i in ids if isinstance(i, str)} if isinstance(ids, list) else set()
+
+
+def recording_entries(source: Path | None, d: Path | None, remember: bool = True) -> tuple[list[dict], list[str]]:
+    """Finished recordings of every source, and why others are left out. d: the notes, for times written there before."""
+    import recordings as rc
+    import wetype_import as wt
+    src = Path(source).expanduser() if source else wt.DEFAULT_SOURCE
+    entries, left = [], []
+    if (src / "recap-details").is_dir():
+        try:
+            starts = json.loads(WETYPE_STARTS.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            starts = {}
+        before = dict(starts)
+        recs, why = wt.load_recordings(src, wt.pinned_times(d / rc.SECTION) if d else {}, starts)
+        if starts != before and remember:
+            STATE_DIR.mkdir(parents=True, exist_ok=True)
+            atomic_write_text(WETYPE_STARTS, json.dumps(starts, indent=1) + "\n")
+        entries += wt.entries(recs)
+        left += why
+    if (VOICE_DIR / "out").is_dir():
+        ve, why = rc.voice_entries(VOICE_DIR / "out")
+        entries += ve
+        left += why
+    return entries, left
+
+
+def recordings_synced(d: Path) -> bool:
+    """Whether day notes of recordings are committed, and so go to the repo with the rest. New: no, they stay in this
+    folder only. Where they were committed before there was a choice, that goes on until the user says otherwise."""
+    said = load_config().get("recordings_sync")
+    return said if isinstance(said, bool) else bool(git("ls-files", "--", "recordings", cwd=d).stdout.strip())
+
+
+def keep_recordings_out(d: Path, out: bool) -> None:
+    """Has git leave the folder alone, on this computer only, or not any more."""
+    path = d / git("rev-parse", "--git-path", "info/exclude", cwd=d).stdout.strip()
+    had = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    want = [l for l in had if l != LOCAL_RECORDINGS] + ([LOCAL_RECORDINGS] if out else [])
+    if want != had:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(path, "\n".join(want) + "\n")
+
+
 def import_recordings(source: Path | None = None, since: dt.date | None = None, transcript: bool = False,
                       dry_run: bool = False, push: bool = False, quiet: bool = False) -> int:
     """Write recordings/<year>/<day>.md from every source (WeType recaps, voice recordings) and commit changed days."""
@@ -3998,27 +4052,16 @@ def import_recordings(source: Path | None = None, since: dt.date | None = None, 
         say(f"no recordings yet: no WeType cache at {src} and no voice recordings in {VOICE_DIR / 'out'}")
         return 0
     d = need_repo().resolve()
-    entries, skipped = [], []
-    if have_wetype:
-        try:
-            starts = json.loads(WETYPE_STARTS.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            starts = {}
-        before = dict(starts)
-        recs, why = wt.load_recordings(src, wt.pinned_times(d / rc.SECTION), starts)
-        if starts != before and not dry_run:
-            STATE_DIR.mkdir(parents=True, exist_ok=True)
-            atomic_write_text(WETYPE_STARTS, json.dumps(starts, indent=1) + "\n")
-        entries += wt.entries(recs)
-        skipped += why
-    if have_voice:
-        ve, why = rc.voice_entries(VOICE_DIR / "out")
-        entries += ve
-        skipped += why
+    entries, skipped = recording_entries(source, d, remember=not dry_run)
+    unwanted = skipped_recordings()
+    entries = [e for e in entries if e["id"] not in unwanted]
+    synced = recordings_synced(d)
+    if synced and not dry_run:
+        keep_recordings_out(d, False)
     for why in skipped:
         say(f"skipped {why}")
     wanted = rc.plan(entries, since, transcript, VOICE_DIR / "voices.db")
-    pending = git("status", "--porcelain", "--untracked-files=all", "--", rc.SECTION, cwd=d).stdout.split("\n")
+    pending = git("status", "--porcelain", "--untracked-files=all", "--", rc.SECTION, cwd=d).stdout.split("\n") if synced else []
     changed, kept = {}, []
     for rel, text in wanted.items():
         target = d / rel
@@ -4046,6 +4089,17 @@ def import_recordings(source: Path | None = None, since: dt.date | None = None, 
             if repository_operation_in_progress(d):
                 say("import skipped: a rebase/merge is in progress")
                 return 1
+            if not synced:
+                keep_recordings_out(d, True)
+                for rel, text in {f"{rc.SECTION}/README.md": "# 录音\n\n录音纪要，每天一份，由 memory-use 自动生成。只在这台电脑上，不同步。\n", **changed}.items():
+                    target = d / rel
+                    if target.parent.is_symlink() or target.is_symlink():
+                        raise ValueError(f"unsafe path {rel}")
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    if rel in changed or not target.exists():
+                        atomic_write_text(target, text)
+                say(f"wrote {len(changed)} day(s), only on this computer (`recordings sync on` adds them to the synced notes)")
+                return 0
             paths = list(changed)
             readme = f"{rc.SECTION}/README.md"
             if not (d / readme).exists() or not git("ls-files", "--", readme, cwd=d).stdout.strip():
@@ -4054,7 +4108,7 @@ def import_recordings(source: Path | None = None, since: dt.date | None = None, 
                 if not (d / readme).exists():   # else scaffolded by an earlier run whose commit failed
                     with contextlib.redirect_stdout(io.StringIO()):
                         cmd_new(argparse.Namespace(name=rc.SECTION, title="录音",
-                                                   desc="录音纪要，每天一份，由 memory-use import / voice 自动生成"))
+                                                   desc="录音纪要，每天一份，由 memory-use import / voice 自动生成", adopt=True))
                 paths += [f"{rc.SECTION}/README.md", f"{rc.SECTION}/todo.md", "README.md"]
                 paths += ["AGENTS.md"] if (d / "AGENTS.md").exists() else []
             for rel, text in changed.items():
@@ -4079,6 +4133,104 @@ def import_recordings(source: Path | None = None, since: dt.date | None = None, 
 
 
 import_wetype = import_recordings   # 0.7.x name
+
+
+def drop_recordings(d: Path, ids: set[str]) -> int:
+    """Takes them out of the day files, also out of one the user edited; their own words there stay."""
+    import recordings as rc
+    changed = {}
+    for rel in sorted({path for rid, path in rc.in_notes(d).items() if rid in ids}):
+        changed[rel] = rc.without((d / rel).read_text(encoding="utf-8"), ids)
+    if not changed:
+        return 0
+    try:
+        with repository_operation_lock(d):
+            if repository_operation_in_progress(d):
+                print("not taken out of the notes: a rebase/merge is in progress")
+                return 1
+            for rel, text in changed.items():
+                if (d / rel).is_symlink() or (d / rel).parent.is_symlink():
+                    raise ValueError(f"unsafe path {rel}")
+                if text is None:
+                    (d / rel).unlink()
+                else:
+                    atomic_write_text(d / rel, text)
+            if not recordings_synced(d):
+                return 0
+            tracked = set(git("ls-files", "-z", "--", rc.SECTION, cwd=d).stdout.split("\0"))
+            return _save_locked(argparse.Namespace(paths=[r for r in changed if r in tracked or (d / r).exists()], message="recordings: 去掉不读的录音", trailer=None, no_push=True), d)
+    except TimeoutError:
+        print("not taken out of the notes: another memory-use operation owns this checkout; retry later")
+        return 1
+
+
+def sync_recordings(d: Path, on: bool, source) -> int:
+    import recordings as rc
+    if on:
+        save_config(recordings_sync=True)
+        keep_recordings_out(d, False)
+        readme = d / rc.SECTION / "README.md"
+        if readme.exists() and f"]({rc.SECTION}/README.md)" not in (d / "README.md").read_text(encoding="utf-8"):
+            readme.unlink()      # the one for this computer only; the import makes the section properly
+        return import_recordings(source, transcript=bool(import_options().get("transcript")))
+    try:
+        with repository_operation_lock(d):
+            if repository_operation_in_progress(d):
+                print("nothing changed: a rebase/merge is in progress")
+                return 1
+            if git("ls-files", "--", rc.SECTION, cwd=d).stdout.strip():
+                if git("diff", "--cached", "--name-only", cwd=d).stdout.strip():
+                    print("nothing changed: something else is staged in the notes; commit it first")
+                    return 1
+                git("rm", "-r", "-q", "--cached", "--", rc.SECTION, cwd=d)
+                c = git("commit", "-q", "-m", "recordings: 只留在本机，不再同步", cwd=d, check=False)
+                if c.returncode:
+                    git("reset", "-q", cwd=d, check=False)
+                    print(f"nothing changed: {(c.stderr or c.stdout).strip()}")
+                    return 1
+            keep_recordings_out(d, True)
+            save_config(recordings_sync=False)
+    except TimeoutError:
+        print("nothing changed: another memory-use operation owns this checkout; retry later")
+        return 1
+    print("recordings stay on this computer from now on. What was synced before is still in the repo's history")
+    return 0
+
+
+def cmd_recordings(a) -> int:
+    """For other programs, and for what the user decides about one recording."""
+    import recordings as rc
+    source = a.source or import_options().get("source")
+    d = repo_dir()
+    d = d.resolve() if (d / ".git").exists() else None
+    if a.action == "sync":
+        if a.what not in (["on"], ["off"]):
+            sys.exit("expected: recordings sync on | off")
+        return sync_recordings(need_repo().resolve(), a.what == ["on"], source)
+    if a.action in ("skip", "unskip"):
+        ids = set(a.what)
+        if not ids or not all(re.fullmatch(r"[0-9a-f]{12}", i) for i in ids):
+            sys.exit(f"expected: recordings {a.action} <id>...  (ids as in recordings --json)")
+        had = skipped_recordings()
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(RECORDINGS_SKIPPED, json.dumps(sorted(had | ids if a.action == "skip" else had - ids)) + "\n")
+        return drop_recordings(d, ids) if d and a.action == "skip" else 0
+    if a.what:
+        sys.exit("expected: recordings [list | skip <id>... | unskip <id>... | sync on|off]")
+    since = dt.date.fromisoformat(a.since) if a.since else None
+    entries, left = recording_entries(source, d)
+    ready = sorted((e for e in entries if e["ready"] and (since is None or e["when"].date() >= since)), key=lambda e: e["when"], reverse=True)
+    skipped, notes = skipped_recordings(), rc.in_notes(d) if d else {}
+    if a.json:
+        print(json.dumps({"recordings": [rc.for_programs(e, skipped, notes) for e in ready],
+                          "waiting": len(left) + sum(not e["ready"] for e in entries),
+                          "synced": bool(d) and recordings_synced(d)}, ensure_ascii=False))
+        return 0
+    for e in ready:
+        print(f"{e['id']}  {e['when']:%Y-%m-%d} {rc.clock(e)}  {e['title']}" + ("  (skipped)" if e["id"] in skipped else ""))
+    if left:
+        print(f"{len(left)} not finished or not readable")
+    return 0
 
 
 def import_options() -> dict:
@@ -4210,6 +4362,13 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--push", action="store_true", help="push after committing (default: commit locally; autosync pushes)")
     s.add_argument("--auto", choices=["on", "off"], help="also import before every autosync run")
     s.set_defaults(fn=cmd_import)
+    s = sub.add_parser("recordings", help="the finished recordings, for other programs; leave one out; whether they are synced")
+    s.add_argument("action", nargs="?", choices=["list", "skip", "unskip", "sync"], default="list")
+    s.add_argument("what", nargs="*", help="ids for skip and unskip; on or off for sync")
+    s.add_argument("--json", action="store_true", help="time, place, source, text, people, tasks and decisions of each")
+    s.add_argument("--since", help="only days on or after YYYY-MM-DD")
+    s.add_argument("--source", help="WeType VoiceRecorderSessions directory")
+    s.set_defaults(fn=cmd_recordings)
     s = sub.add_parser("voice", help="optional: recognise speakers in recordings, track people and tasks (run 'voice setup' first)")
     vs = s.add_subparsers(dest="action", required=True)
     vs.add_parser("setup", help="create the voice venv and download models (~300 MB)")
