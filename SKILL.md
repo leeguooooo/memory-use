@@ -29,6 +29,7 @@ python3 $M save vpn/servers.md vpn/todo.md -m "vpn: …" --trailer "Claude-Sessi
 python3 $M secret find|put|get|refs|hashes|backend …   # password-manager pointers: Bitwarden (bitwarden-use) or, experimental, 1Password (op); optional
 python3 $M remind add "续费 NAS 证书" --due 2026-10-01   # dated reminder → Apple Reminders (macOS, optional)
 python3 $M import                        # 微信输入法 AI 录音笔 + voice recordings → recordings/<year>/<date>.md, one per day (--auto on: every autosync)
+python3 $M recordings [--json]           # finished recordings with ids; skip <id> leaves one out for good; sync on|off: commit day notes or keep them here only (new: here only)
 python3 $M voice process <audio>         # optional (voice setup first): who said what, people, tasks → that day's note
 ```
 

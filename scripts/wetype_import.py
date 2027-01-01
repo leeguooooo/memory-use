@@ -208,6 +208,7 @@ def entries(recs: list[dict]) -> list[dict]:
                 else f"录音时间未知，纪要生成于 {r['when']:%m-%d %H:%M}")
         at = r["when"].isoformat(timespec="seconds")
         out.append({
+            "id": r["id"], "ready": True, "seconds": r["duration"],
             "source": "wetype", "when": r["when"], "basis": r["basis"], "title": r["title"],
             "marker": f"{MARKER}{r['id']} version={r['version']} at={at} {r['basis']} -->",
             "meta": " · ".join(x for x in (when, recordings.duration(r["duration"]), "来源：微信输入法 AI 录音笔") if x),

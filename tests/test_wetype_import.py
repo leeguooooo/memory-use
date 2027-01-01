@@ -27,6 +27,8 @@ class WeTypeImportTest(MemoryUseCase):
         super().setUp()
         mu.WETYPE_STARTS = Path(self.tmp.name) / "starts.json"
         mu.VOICE_DIR = Path(self.tmp.name) / "voice"
+        mu.RECORDINGS_SKIPPED = Path(self.tmp.name) / "skipped.json"
+        mu.save_config(recordings_sync=True)
         self.src = Path(self.tmp.name) / "wetype"
         (self.src / "recap-details").mkdir(parents=True)
         (self.src / "local-sessions").mkdir()

@@ -16,6 +16,7 @@ from pathlib import Path
 SECTION = "recordings"
 SOURCE_NAMES = {"wetype": "微信输入法 AI 录音笔", "voice": "录音"}
 STAMP = re.compile(r"\n<!-- memory-use import sha256=([0-9a-f]{64}) -->\n?\Z")
+MARK = re.compile(r"<!-- (?:wetype|voice):([0-9a-f]{12}) ")
 WEEKDAYS = "一二三四五六日"
 
 
@@ -64,6 +65,51 @@ def render_day(day: dt.date, entries: list[dict], transcript: bool = False, tail
     return "\n".join(lines).rstrip() + "\n"
 
 
+def without(text: str, ids: set[str]) -> str | None:
+    """A day file without these recordings; None when nothing but our own frame would be left. What the user wrote
+    into it stays, and so does the mark that says whether they did."""
+    ours = not edited_by_hand(text)
+    body = STAMP.sub("", text) if ours else text
+    head, *parts = re.split(r"(?m)^(?=## )", body)
+    gone = [p for p in parts if (m := MARK.search(p)) and m.group(1) in ids]
+    if not gone:
+        return text
+    kept = [p for p in parts if p not in gone]
+    if ours and not any(MARK.search(p) for p in kept):
+        return None
+    lines = head.split("\n")
+    for p in gone:
+        entry = "- " + p.split("\n", 1)[0][3:]
+        if entry in lines:
+            lines.remove(entry)
+    out = ("\n".join(lines) + "".join(kept)).rstrip() + "\n"
+    return stamped(out) if ours else out
+
+
+def for_programs(e: dict, skipped: set[str], notes: dict[str, str]) -> dict:
+    """One recording as JSON. Nothing is guessed: no source tells the place, and without a kept start only the time of
+    the summary is known (exact: false)."""
+    text = e["body"]
+    return {
+        "id": e["id"], "title": e["title"],
+        "version": hashlib.sha256(f"{e['title']}\n{text}".encode()).hexdigest()[:12],
+        "at": e["when"].isoformat(timespec="seconds"), "exact": e["basis"] == "start",
+        "seconds": e.get("seconds"), "place": None,
+        "source": {"kind": "recording", "app": e["source"], "name": SOURCE_NAMES[e["source"]], "made": "ai", "from": "transcript"},
+        "text": text, "people": e.get("people", []), "tasks": e.get("tasks", []), "decisions": e.get("decisions", []),
+        "note": notes.get(e["id"]), "skipped": e["id"] in skipped,
+    }
+
+
+def in_notes(root: Path) -> dict[str, str]:
+    """id -> the day file that has it, relative to the notes."""
+    found = {}
+    for f in sorted((root / SECTION).rglob("*.md")) if (root / SECTION).is_dir() else []:
+        for m in MARK.finditer(f.read_text(encoding="utf-8", errors="ignore")):
+            found[m.group(1)] = f.relative_to(root).as_posix()
+    return found
+
+
 # ---------------------------------------------------------------- voice recordings
 
 
@@ -98,6 +144,10 @@ def voice_entries(out_dir: Path) -> tuple[list[dict], list[str]]:
         else:
             body.append("（还没整理：运行 memory-use voice process 时没能完成抽取）")
         entries.append({
+            "id": rid, "ready": bool(m), "seconds": rec.get("duration"),
+            "people": [s["name"] for s in rec.get("speakers", [])],
+            "tasks": [{k: t.get(k) for k in ("id", "text", "owner", "due", "status")} for t in m.get("tasks") or []],
+            "decisions": list(m.get("decisions") or []),
             "source": "voice", "when": when, "basis": "start",
             "title": (m.get("title") or f"和{who}的对话").strip(),
             "marker": f"<!-- voice:{rid} at={when.isoformat(timespec='seconds')} start -->",
